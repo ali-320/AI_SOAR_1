@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.13.0
@@ -13,6 +11,13 @@ services:
       - "9200:9200"
     volumes:
       - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 40s
+    restart: unless-stopped
 
   kibana:
     image: docker.elastic.co/kibana/kibana:8.13.0
@@ -22,18 +27,40 @@ services:
     ports:
       - "5601:5601"
     depends_on:
-      - elasticsearch
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5601/api/status >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+    restart: unless-stopped
 
   logstash:
     image: docker.elastic.co/logstash/logstash:8.13.0
     container_name: logstash
     ports:
       - "5044:5044"
+      - "9600:9600"
+    environment:
+      # 1g was not enough: the pipeline died with java.lang.OutOfMemoryError.
+      - LS_JAVA_OPTS=-Xms1g -Xmx2g
     volumes:
       - ./logstash/pipeline:/usr/share/logstash/pipeline
       - ./stix_data:/usr/share/logstash/data
     depends_on:
-      - elasticsearch
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      # The 9600 monitoring API intermittently returns empty replies under load,
+      # so probe the port the pipeline actually uses.
+      test: ["CMD-SHELL", "timeout 2 bash -c '</dev/tcp/127.0.0.1/5044' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
 
 volumes:
   esdata:

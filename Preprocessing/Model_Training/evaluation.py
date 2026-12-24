@@ -1,46 +1,48 @@
+"""Measure the three models on their test split.
+
+Accuracy alone hid the real problem (labels are almost all negative); precision,
+recall and F1 are reported alongside it. Importable, so the baseline script and
+the integration tests share one implementation.
+"""
+import os
+
 import numpy as np
-import tensorflow as tf
 
-batch_size = 32
+from ensemble_models import DEFAULT_MODEL_PATHS, binary_metrics, load_models
 
-def make_ds(X, y, shuffle=False):
-    ds = tf.data.Dataset.from_tensor_slices((X, y))
-    if shuffle:
-        ds = ds.shuffle(buffer_size=16384, reshuffle_each_iteration=True)
-    # cast on the fly to avoid loading everything into RAM as float64
-    ds = ds.map(lambda a, b: (tf.cast(a, tf.float32), tf.cast(b, tf.float32)),
-                num_parallel_calls=tf.data.AUTOTUNE)
-    ds = ds.batch(batch_size).prefetch(tf.data.AUTOTUNE)
-    return ds
+DL_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DL_Data")
 
-# load fnn model
-model_fnn = tf.keras.models.load_model("./Preprocessing/DL_Models/fnn_model.h5")
 
-# load test data
-X_test_fnn = np.load("./Preprocessing/DL_Data/FNN/fnn_test_X.npy")
-y_test_fnn = np.load("./Preprocessing/DL_Data/FNN/fnn_test_y.npy")
+def _load(split_dir, name):
+    return np.load(os.path.join(DL_DATA_DIR, split_dir, name))
 
-test_loss_fnn, test_acc_fnn = model_fnn.evaluate(X_test_fnn, y_test_fnn)
-print(f"\nTest accuracy of fnn model: {test_acc_fnn}\n")
 
-# load cnn model
-model_cnn = tf.keras.models.load_model("./Preprocessing/DL_Models/cnn_model.h5")
+def evaluate_models(model_paths=None, data_dir=DL_DATA_DIR, threshold=0.5):
+    """Return metrics for each model and the aligned ensemble."""
+    from tensorflow.keras.models import load_model
 
-# load test data
-X_test_cnn = np.load("./Preprocessing/DL_Data/CNN/cnn_test_X.npy")
-y_test_cnn = np.load("./Preprocessing/DL_Data/CNN/cnn_test_y.npy")
+    paths = {**DEFAULT_MODEL_PATHS, **(model_paths or {})}
+    models = load_models(paths["fnn"], paths["cnn"], paths["lstm"])
 
-test_loss_cnn, test_acc_cnn = model_cnn.evaluate(X_test_cnn, y_test_cnn)
-print(f"\nTest accuracy of cnn model: {test_acc_cnn}\n")
+    X_fnn, y_fnn = _load("FNN", "fnn_test_X.npy"), _load("FNN", "fnn_test_y.npy")
+    X_cnn, y_cnn = _load("CNN", "cnn_test_X.npy"), _load("CNN", "cnn_test_y.npy")
+    X_lstm, y_lstm = _load("LSTM", "lstm_test_X.npy"), _load("LSTM", "lstm_test_y.npy")
 
-# load LSTM model
-model_lstm = tf.keras.models.load_model("./Preprocessing/DL_Models/lstm_model_final.h5")
+    results = {
+        "fnn": binary_metrics(y_fnn, models["fnn"].predict(X_fnn, verbose=0), threshold),
+        "cnn": binary_metrics(y_cnn, models["cnn"].predict(X_cnn, verbose=0), threshold),
+        "lstm": binary_metrics(y_lstm, models["lstm"].predict(X_lstm, verbose=0), threshold),
+    }
 
-# load test data
-X_test = np.load("./Preprocessing/DL_Data/LSTM/lstm_test_X.npy")
-y_test = np.load("./Preprocessing/DL_Data/LSTM/lstm_test_y.npy")
+    pred_fnn = models["fnn"].predict(X_fnn, verbose=0).reshape(-1)
+    pred_cnn = models["cnn"].predict(X_cnn, verbose=0).reshape(-1)
+    pred_lstm = models["lstm"].predict(X_lstm, verbose=0).reshape(-1)
+    length = min(len(pred_fnn), len(pred_cnn), len(pred_lstm))
+    ensemble = (pred_fnn[:length] + pred_cnn[:length] + pred_lstm[:length]) / 3
+    results["ensemble"] = binary_metrics(y_fnn[-length:], ensemble, threshold)
+    return results
 
-test_ds  = make_ds(X_test,  y_test)
 
-test_loss_lstm, test_acc_lstm = model_lstm.evaluate(test_ds)
-print(f"\nTest accuracy of lstm model: {test_acc_lstm}\n")
+if __name__ == "__main__":
+    for name, metrics in evaluate_models().items():
+        print(f"{name:9s} {metrics}")

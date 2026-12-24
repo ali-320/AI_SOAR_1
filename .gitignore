@@ -14,4 +14,11 @@ Preprocessing/Profiled/*.json
 Preprocessing/DL_Data/FNN/*.npy
 Preprocessing/DL_Data/CNN/*.npy
 Preprocessing/DL_Data/LSTM/*.npy
+Preprocessing/artifacts/
+pipeline/runs/
+.venv/
+.pytest_cache/
+__pycache__/
+*.pyc
 Demo_record.mp4
+*.ini

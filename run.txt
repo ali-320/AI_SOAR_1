@@ -1,0 +1,269 @@
+AI-SOAR — HOW TO RUN (run.txt)
+================================
+
+This file explains the one command that runs the whole pipeline, what every part
+of it does, which parts are optional, and every parameter you can pass.
+
+
+--------------------------------------------------------------------------
+0. ONE-TIME SETUP (only needed once per machine / after a reboot)
+--------------------------------------------------------------------------
+
+1) Start the ELK stack (Elasticsearch + Logstash + Kibana):
+
+     cd nai_stix
+     docker compose up -d
+     docker compose ps            # all three must say "healthy"
+     cd ..
+
+2) Create and activate the Python environment (skip if .venv already exists):
+
+     python3 -m venv .venv        # or: uv venv --python 3.12 .venv
+     . .venv/bin/activate
+     pip install -r requirements-dev.txt
+
+   If `source .venv/bin/activate` complains about a path that does not exist,
+   the project folder was mounted somewhere else after a reboot. Delete .venv
+   and recreate it from the new location (see TROUBLESHOOTING at the end).
+
+
+--------------------------------------------------------------------------
+1. THE ONE COMMAND
+--------------------------------------------------------------------------
+
+     python -m pipeline.run --input tests/fixtures/beth_sample.csv --fetch-stix --setup-kibana
+
+What it does, in this order:
+
+     Elasticsearch preflight  -> wait until ES answers
+     index templates          -> create/refresh mappings for stix/events/alerts
+     STIX fetch               -> MITRE ATT&CK bundle -> Logstash -> stix_objects
+     wait for indexing        -> block until Logstash has really indexed it
+     event ingestion          -> your file -> events (validated, idempotent)
+     scoring                  -> FNN + CNN + LSTM ensemble -> alerts
+     enrichment               -> attach matching STIX context + attack_ids
+     Kibana setup             -> data views, charts, dashboard
+
+It prints a JSON summary and writes a manifest to pipeline/runs/<UTC>.json
+(input counts, template names, threshold, git SHA, artifact source, totals).
+
+Typical timing from an empty cluster: about 40 seconds
+(26,689 STIX objects, 20 fixture events, 20 alerts, 17 with STIX context).
+
+Then open the dashboard:
+
+     http://localhost:5601/app/dashboards#/view/ai-soar-overview
+
+
+--------------------------------------------------------------------------
+2. WHAT EACH PART OF THAT COMMAND MEANS
+--------------------------------------------------------------------------
+
+python
+    Runs the interpreter from the activated .venv. Equivalent:
+    .venv/bin/python -m pipeline.run ...
+
+-m pipeline.run
+    Runs the module pipeline/run.py as a program. This is the single entry point
+    for the whole pipeline. NOT optional — this is the pipeline itself.
+
+--input tests/fixtures/beth_sample.csv
+    OPTIONAL. The events file to ingest before scoring.
+    Accepted formats:
+      - BETH-style CSV            (.csv)
+      - gzipped BETH CSV          (.csv.gz)
+      - JSON array of events      (.json)  already in the event contract
+    Each row is validated against the event contract (schema_version 1) and
+    written to the "events" index with _id = event_id, so re-running the same
+    file updates documents instead of duplicating them.
+    If you leave --input out, nothing new is ingested: the run only scores the
+    events that are already in Elasticsearch (which is what you want after the
+    first successful run).
+
+--fetch-stix
+    OPTIONAL flag (no value). Downloads the MITRE ATT&CK STIX bundle (~49 MB)
+    and pushes it through Logstash into the "stix_objects" index, then waits
+    until Logstash has finished indexing before enrichment runs.
+    Leave it out when stix_objects is already populated — it saves the download
+    and the ~13,000-document re-send (re-sending is safe, just slower).
+
+--setup-kibana
+    OPTIONAL flag (no value). (Re)creates the Kibana objects the dashboard is
+    made of: 3 data views, 3 saved searches, 7 charts, the "AI-SOAR Overview"
+    dashboard. Idempotent (explicit ids, overwrite=true), and it deletes
+    duplicate data views left behind by older runs.
+    Leave it out once the dashboard exists and you did not change it.
+
+So the minimum useful variants are:
+
+     # first time on a fresh stack: everything
+     python -m pipeline.run --input tests/fixtures/beth_sample.csv --fetch-stix --setup-kibana
+
+     # everyday re-run with new events and dashboard refresh
+     python -m pipeline.run --input path/to/new_events.csv --setup-kibana
+
+     # just re-score what is already in Elasticsearch
+     python -m pipeline.run
+
+
+--------------------------------------------------------------------------
+3. ALL pipeline.run PARAMETERS
+--------------------------------------------------------------------------
+
+--input PATH                 (optional, default: none)
+        Events file to ingest first (CSV / CSV.GZ / JSON). See above.
+
+--limit N                    (optional, default: 10000)
+        Maximum number of events read from the "events" index and scored in this
+        run. Keeps a huge index from turning one run into an hour. Raise it when
+        you really want to score everything:
+              python -m pipeline.run --limit 200000
+
+--fetch-stix                 (optional flag, default: off)
+        Fetch the MITRE bundle and index it, waiting for completion.
+
+--setup-kibana               (optional flag, default: off)
+        Create/refresh the dashboard objects.
+
+--es-url URL                 (optional, default: $ES_URL or http://localhost:9200)
+        Elasticsearch endpoint. Change it if ES runs elsewhere or on a
+        different port.
+
+--kibana-url URL             (optional, default: http://localhost:5601)
+        Kibana endpoint used by --setup-kibana.
+
+--logstash-url URL           (optional, default: the Logstash HTTP input,
+                              http://localhost:5044)
+        Logstash HTTP input used by --fetch-stix. It is also the address the
+        runner checks (TCP) before sending anything.
+
+-h, --help                   Print the built-in help and exit.
+
+
+--------------------------------------------------------------------------
+4. RUNNING THE STAGES SEPARATELY (same work, one step at a time)
+--------------------------------------------------------------------------
+
+Each stage is also its own command; pipeline.run just calls these in order.
+
+STIX ingestion only:
+     python nai_stix/fetch_and_send_stix.py
+        Optional positional argument: the Logstash URL
+        (default http://localhost:5044):
+              python nai_stix/fetch_and_send_stix.py http://localhost:5044
+        Prints sent=/failed= counts and exits non-zero if anything failed.
+
+Events ingestion only:
+     python -m pipeline.ingest_events --input PATH
+        --input PATH        (required) CSV / CSV.GZ / JSON events file
+        --index NAME        target index           (default: events)
+        --es-url URL        Elasticsearch endpoint (default: $ES_URL)
+        --no-template       skip creating the index templates/mapping
+
+Scoring only (events -> alerts):
+     python -m pipeline.analyze
+        --artifacts-dir DIR directory with the fitted feature pipeline
+                            (default: Preprocessing/artifacts/features)
+        --events-index NAME source index          (default: events)
+        --alerts-index NAME target index          (default: alerts)
+        --limit N           max events to score   (default: 10000)
+
+Enrichment only (alerts + STIX context):
+     python -m pipeline.enrich
+        --alerts-index NAME index to update       (default: alerts)
+        --stix-index NAME   index to look in      (default: stix_objects)
+        --limit N           max alerts to enrich  (default: 5000)
+
+Build feature artifacts (only if Preprocessing/artifacts/features is missing —
+pipeline.run does this automatically, but you can do it explicitly):
+     python -m pipeline.artifacts --from-vocabulary
+        --from-vocabulary   rebuild from the shipped 500-token vocabulary
+                            (placeholder idf/scaler: the pipeline runs, the
+                            scores are NOT meaningful)
+        --from-standardized PATH
+                            fit on real BETH standardized training data
+                            (this is the mode that makes scores trustworthy)
+
+Kibana objects only:
+     python -m pipeline.kibana_setup [--kibana-url URL]
+
+
+--------------------------------------------------------------------------
+5. ENVIRONMENT VARIABLES (override defaults without touching code)
+--------------------------------------------------------------------------
+
+ES_URL                  Elasticsearch endpoint        (default http://localhost:9200)
+STIX_INDEX              STIX index name               (default stix_objects)
+EVENTS_INDEX            events index name             (default events)
+ALERTS_INDEX            alerts index name             (default alerts)
+ALERT_THRESHOLD         score >= this => "malicious"  (default 0.5)
+SEQUENCE_LENGTH         window length for CNN/LSTM    (default 10)
+ALERT_VERDICT_POSITIVE  label for alerts above threshold (default malicious)
+ALERT_VERDICT_NEGATIVE  label for alerts below threshold (default benign)
+ARTIFACTS_DIR           directory for fitted artifacts (default Preprocessing/artifacts)
+
+Example:
+
+     ALERT_THRESHOLD=0.8 python -m pipeline.run --input events.csv --setup-kibana
+
+
+--------------------------------------------------------------------------
+6. WHERE TO LOOK AFTERWARDS
+--------------------------------------------------------------------------
+
+Dashboard        http://localhost:5601/app/dashboards#/view/ai-soar-overview
+Alerts           Discover -> data view "alerts*"          (time field analyzed_at)
+Events           Discover -> data view "events*"          (time field timestamp)
+STIX objects     Discover -> data view "stix_objects*"    (time field created)
+Run manifest     pipeline/runs/<UTC timestamp>.json
+Raw documents    curl "http://localhost:9200/alerts/_search?size=1&pretty"
+
+Dashboard panels: 3 counters (alerts / events / STIX objects), 4 charts (alerts
+by verdict, top threat types, top ATT&CK techniques, top processes), 3 tables
+(alerts, events, STIX objects).
+
+If Discover looks empty, widen the time range: BETH timestamps are offsets
+rebased onto 1970, so the alert view uses analyzed_at and the dashboard is
+pinned to 1970 -> now.
+
+
+--------------------------------------------------------------------------
+7. TESTS
+--------------------------------------------------------------------------
+
+     python -m pytest                     # 96 unit tests, no Docker needed
+     python -m pytest --run-integration   # 119 total, needs the stack + models
+
+Note: the integration tests remove the fixture rows they create, so run the
+pipeline once afterwards if you want the dashboard repopulated:
+
+     python -m pipeline.run --input tests/fixtures/beth_sample.csv --setup-kibana
+
+
+--------------------------------------------------------------------------
+8. TROUBLESHOOTING
+--------------------------------------------------------------------------
+
+"Elasticsearch at ... is not reachable"
+     The stack is down or on another port:  cd nai_stix && docker compose up -d
+
+"Logstash at ... is not accepting connections"
+     Logstash is still loading (60-90 s after start) or its container was created
+     from a stale path. Check:  docker compose ps ; docker logs logstash
+     After the project folder is mounted at a different path, re-create it:
+          cd nai_stix && docker compose up -d --force-recreate
+
+"python: command not found" right after activating .venv
+     The venv was created at a different mount path. Recreate it:
+          rm -rf .venv && python3 -m venv .venv && . .venv/bin/activate
+          pip install -r requirements-dev.txt
+
+Dashboard panels empty after a fresh clone
+     There is no data yet: run the pipeline (section 1). Panels read alerts*,
+     events* and stix_objects*, so at least one run must have completed.
+
+Scores look odd / all near zero
+     Expected: the artifacts are built from the shipped vocabulary
+     (scores_trustworthy: false) because the BETH training CSVs are not in the
+     repo. Refit on real data with:
+          python -m pipeline.artifacts --from-standardized Preprocessing/standardized_training_data.json

@@ -1,32 +1,86 @@
-import numpy as np
-from tensorflow.keras.models import load_model
+"""Average the FNN, CNN and LSTM verdicts.
 
-def load_models(fnn_path, cnn_path, lstm_path):
-    """Load the trained FNN, CNN, and LSTM models."""
-    fnn = load_model(fnn_path)
-    cnn = load_model(cnn_path)
-    lstm = load_model(lstm_path)
-    return fnn, cnn, lstm
+The three models see different batches: FNN scores every event, CNN/LSTM score
+10-event windows, so the FNN array is 9 rows longer. Averaging them raised
+``ValueError: operands could not be broadcast`` (or silently compared the wrong
+rows). Predictions are now truncated to the shortest array, which is the set of
+windows all three models actually scored.
+"""
+import os
+
+import numpy as np
+
+MODELS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DL_Models")
+DEFAULT_MODEL_PATHS = {
+    "fnn": os.path.join(MODELS_DIR, "fnn_model.h5"),
+    "cnn": os.path.join(MODELS_DIR, "cnn_model.h5"),
+    "lstm": os.path.join(MODELS_DIR, "lstm_model.h5"),
+}
+ENSEMBLE_MEMBERS = ("fnn", "cnn", "lstm")
+
+
+def load_models(fnn_path=None, cnn_path=None, lstm_path=None):
+    """Load the three trained models. TensorFlow is imported lazily."""
+    from tensorflow.keras.models import load_model
+
+    paths = {
+        "fnn": fnn_path or DEFAULT_MODEL_PATHS["fnn"],
+        "cnn": cnn_path or DEFAULT_MODEL_PATHS["cnn"],
+        "lstm": lstm_path or DEFAULT_MODEL_PATHS["lstm"],
+    }
+    return {name: load_model(path, compile=False) for name, path in paths.items()}
+
+
+def _flat(predictions):
+    return np.asarray(predictions, dtype="float64").reshape(-1)
+
+
+def align_predictions(predictions):
+    """Truncate every prediction array to the length shared by all members."""
+    arrays = [_flat(p) for p in predictions]
+    if not arrays:
+        raise ValueError("No predictions to align")
+    length = min(len(a) for a in arrays)
+    if length == 0:
+        raise ValueError("At least one prediction array is empty")
+    return [a[:length] for a in arrays]
+
 
 def predict_ensemble(fnn, cnn, lstm, X_fnn, X_cnn, X_lstm):
-    """Make predictions using all three models and average them."""
-    pred_fnn = fnn.predict(X_fnn)
-    pred_cnn = cnn.predict(X_cnn)
-    pred_lstm = lstm.predict(X_lstm)
-    ensemble_pred = (pred_fnn + pred_cnn + pred_lstm) / 3
-    return ensemble_pred
+    pred_fnn = fnn.predict(X_fnn, verbose=0)
+    pred_cnn = cnn.predict(X_cnn, verbose=0)
+    pred_lstm = lstm.predict(X_lstm, verbose=0)
+    aligned = align_predictions([pred_fnn, pred_cnn, pred_lstm])
+    return np.mean(aligned, axis=0)
+
+
+def predict_with_models(models, X_fnn, X_cnn, X_lstm):
+    return predict_ensemble(models["fnn"], models["cnn"], models["lstm"], X_fnn, X_cnn, X_lstm)
+
+
+def binary_metrics(y_true, scores, threshold=0.5):
+    from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
+
+    y_true = np.asarray(y_true).reshape(-1)
+    y_pred = (np.asarray(scores).reshape(-1) >= threshold).astype(int)
+    return {
+        "n": int(len(y_true)),
+        "accuracy": float(accuracy_score(y_true, y_pred)),
+        "precision": float(precision_score(y_true, y_pred, zero_division=0)),
+        "recall": float(recall_score(y_true, y_pred, zero_division=0)),
+        "f1": float(f1_score(y_true, y_pred, zero_division=0)),
+    }
+
 
 if __name__ == "__main__":
-    # Load models
-    fnn, cnn, lstm = load_models("./Preprocessing/DL_Models/fnn_model.h5", "./Preprocessing/DL_Models/cnn_model.h5", "./Preprocessing/DL_Models/lstm_model.h5")
-
-    # Load test data
-    X_fnn_test = np.load("./Preprocessing/DL_Data/FNN/fnn_test_X.npy")
-    X_cnn_test = np.load("./Preprocessing/DL_Data/CNN/cnn_test_X.npy")
-    X_lstm_test = np.load("./Preprocessing/DL_Data/LSTM/lstm_test_X.npy")
-    y_test = np.load("./Preprocessing/DL_Data/FNN/fnn_test_y.npy")  # Same labels for all
-
-    # Make ensemble predictions
-    ensemble_pred = predict_ensemble(fnn, cnn, lstm, X_fnn_test, X_cnn_test, X_lstm_test)
-    accuracy = np.mean((ensemble_pred > 0.5) == y_test)
-    print(f"Ensemble test accuracy: {accuracy}")
+    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    load = lambda name: np.load(os.path.join(base, "DL_Data", name))  # noqa: E731
+    models = load_models()
+    scores = predict_with_models(
+        models,
+        load("FNN/fnn_test_X.npy"),
+        load("CNN/cnn_test_X.npy"),
+        load("LSTM/lstm_test_X.npy"),
+    )
+    y_true = load("FNN/fnn_test_y.npy")
+    print(binary_metrics(y_true[: len(scores)], scores, threshold=0.5))
