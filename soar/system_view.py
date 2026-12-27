@@ -106,6 +106,10 @@ def alerts_to_events(alerts: list[dict]) -> list[dict]:
                 "playbook_state": pb.get("state"),
                 "triage_summary": triage.get("summary"),
                 "triage_engine": triage.get("engine"),
+                "triage_verdict": triage.get("verdict"),
+                "triage_what_happened": triage.get("what_happened"),
+                "triage_next_steps": triage.get("next_steps") or [],
+                "triage": triage,
             }
         )
     return out

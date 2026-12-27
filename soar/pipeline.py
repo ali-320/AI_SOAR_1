@@ -76,12 +76,23 @@ class AISOARPipeline:
                     playbook_state TEXT,
                     triage_engine TEXT,
                     triage_summary TEXT,
+                    triage_verdict TEXT,
+                    triage_next_steps TEXT,
+                    triage_json TEXT,
                     detect_ms REAL,
                     respond_ms REAL,
                     raw_json TEXT
                 )
                 """
             )
+            existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(alerts)").fetchall()}
+            for col, ddl in (
+                ("triage_verdict", "TEXT"),
+                ("triage_next_steps", "TEXT"),
+                ("triage_json", "TEXT"),
+            ):
+                if col not in existing_cols:
+                    conn.execute(f"ALTER TABLE alerts ADD COLUMN {col} {ddl}")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS metrics_counters (
@@ -189,8 +200,9 @@ class AISOARPipeline:
                     alert_id, ts, host, source_ip, event_name, process_name, pid, user_id, return_value,
                     ensemble_score, severity, risk_score, primary_technique, primary_technique_name,
                     primary_tactic, ioc_hit, playbook_id, playbook_state, triage_engine, triage_summary,
+                    triage_verdict, triage_next_steps, triage_json,
                     detect_ms, respond_ms, raw_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     alert_id,
@@ -213,6 +225,9 @@ class AISOARPipeline:
                     pb_res.get("state"),
                     triage["engine"],
                     triage["summary"],
+                    triage.get("verdict"),
+                    json.dumps(triage.get("next_steps") or [], default=str),
+                    json.dumps(triage, default=str),
                     detect_ms,
                     respond_ms,
                     json.dumps(alert, default=str),
@@ -273,6 +288,10 @@ class AISOARPipeline:
                 "playbook_state": pb.get("state"),
                 "triage_summary": triage.get("summary"),
                 "triage_engine": triage.get("engine"),
+                "triage_verdict": triage.get("verdict"),
+                "triage_what_happened": triage.get("what_happened"),
+                "triage_next_steps": triage.get("next_steps") or [],
+                "triage": triage,
             }
         )
         if len(self._event_log) > self._event_log_max:

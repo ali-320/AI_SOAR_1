@@ -137,11 +137,21 @@ function EventDetails({ event }: { event: SystemEvent }) {
       {event.triage_summary && (
         <div>
           <h5 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
-            AI triage summary
+            AI triage summary{event.triage_verdict ? ` · ${event.triage_verdict}` : ""}
           </h5>
+          {event.triage?.what_happened && (
+            <p className="mb-1 text-[10px] text-gray-500 dark:text-gray-400">{event.triage.what_happened}</p>
+          )}
           <p className="rounded-lg border border-gray-100 bg-gray-50/80 px-2.5 py-2 text-[11px] leading-relaxed text-gray-600 dark:border-gray-800 dark:bg-gray-900/60 dark:text-gray-300">
             {event.triage_summary}
           </p>
+          {event.triage_next_steps && event.triage_next_steps.length > 0 && (
+            <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[10px] text-gray-500 dark:text-gray-400">
+              {event.triage_next_steps.map((s, i) => (
+                <li key={i}>{s}</li>
+              ))}
+            </ol>
+          )}
         </div>
       )}
     </div>
@@ -229,17 +239,68 @@ function AlertDetails({ alert }: { alert: AlertRecord }) {
         </div>
       )}
       {alert.triage && (
-        <div>
+        <div className="space-y-2">
           <h5 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
             AI triage ({alert.triage.engine}{alert.triage.used_llm ? " · LLM" : " · offline fallback"})
           </h5>
+          {alert.triage.verdict && (
+            <div className="flex flex-wrap gap-1.5 text-[10px]">
+              <span className="rounded-md bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300">
+                Verdict: {alert.triage.verdict}
+              </span>
+              {alert.triage.severity && (
+                <span className="rounded-md bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+                  Severity: {alert.triage.severity}
+                </span>
+              )}
+              {alert.triage.alert_time && (
+                <span className="rounded-md bg-gray-100 px-1.5 py-0.5 font-mono text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                  {alert.triage.alert_time}
+                </span>
+              )}
+            </div>
+          )}
+          {alert.triage.what_happened && (
+            <p className="text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
+              <span className="font-semibold uppercase tracking-wider">What happened: </span>
+              {alert.triage.what_happened}
+            </p>
+          )}
+          {alert.triage.affected && (
+            <p className="text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
+              <span className="font-semibold uppercase tracking-wider">Affected: </span>
+              host {alert.triage.affected.host} · user {alert.triage.affected.user_id} · process {alert.triage.affected.process} (PID {alert.triage.affected.pid}) · source IP {alert.triage.affected.source_ip}
+            </p>
+          )}
+          {alert.triage.evidence && (
+            <p className="text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
+              <span className="font-semibold uppercase tracking-wider">Evidence: </span>
+              syscall {alert.triage.evidence.syscall} (return {alert.triage.evidence.return_value})
+              {alert.triage.evidence.args && alert.triage.evidence.args.length > 0 ? ` · args ${alert.triage.evidence.args.join(", ")}` : ""}
+              {alert.triage.evidence.ioc_hit ? ` · ${alert.triage.evidence.ioc_matches?.length ?? 0} IOC match(es)` : " · no IOC match"}
+              {alert.triage.evidence.file_hashes && alert.triage.evidence.file_hashes.length > 0 ? ` · hashes ${alert.triage.evidence.file_hashes.join(", ")}` : ""}
+            </p>
+          )}
+          {alert.triage.attack && (
+            <p className="text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
+              <span className="font-semibold uppercase tracking-wider">ATT&amp;CK mapping: </span>
+              {alert.triage.attack.tactic} / {alert.triage.attack.technique_id} ({alert.triage.attack.technique_name})
+            </p>
+          )}
           <p className="rounded-lg border border-gray-100 bg-gray-50/80 px-2.5 py-2 text-[11px] leading-relaxed text-gray-600 dark:border-gray-800 dark:bg-gray-900/60 dark:text-gray-300">
             {alert.triage.summary}
           </p>
-          {alert.triage.recommended_action && (
-            <p className="mt-1 text-[10px] text-gray-500 dark:text-gray-400">
-              Recommended action: <span className="font-semibold text-gray-700 dark:text-gray-200">{alert.triage.recommended_action}</span>
-            </p>
+          {alert.triage.next_steps && alert.triage.next_steps.length > 0 && (
+            <div>
+              <h5 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                Next steps
+              </h5>
+              <ol className="list-decimal space-y-0.5 pl-4 text-[10px] text-gray-600 dark:text-gray-300">
+                {alert.triage.next_steps.map((s, i) => (
+                  <li key={i}>{s}</li>
+                ))}
+              </ol>
+            </div>
           )}
         </div>
       )}

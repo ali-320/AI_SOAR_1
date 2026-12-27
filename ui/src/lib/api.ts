@@ -39,6 +39,40 @@ export interface TriageResult {
   used_llm: boolean;
   summary: string;
   verdict?: string;
+  severity?: string;
+  alert_time?: string;
+  what_happened?: string;
+  affected?: {
+    host?: string;
+    user_id?: number;
+    process?: string;
+    pid?: number;
+    source_ip?: string;
+  };
+  evidence?: {
+    host?: string;
+    source_ip?: string;
+    process?: string;
+    pid?: number;
+    syscall?: string;
+    return_value?: number;
+    args?: string[];
+    ioc_hit?: boolean;
+    ioc_matches?: Array<Record<string, unknown>>;
+    file_hashes?: string[];
+    ensemble_score?: number;
+    threshold?: number | null;
+    is_malicious?: boolean | null;
+    risk_score?: number;
+    risk_factors?: Record<string, number>;
+  };
+  attack?: {
+    tactic?: string;
+    technique_id?: string;
+    technique_name?: string;
+    techniques?: Technique[];
+  };
+  next_steps?: string[];
   recommended_action?: string;
   [key: string]: unknown;
 }
@@ -216,6 +250,10 @@ export interface SystemEvent {
   playbook_state?: string | null;
   triage_summary?: string | null;
   triage_engine?: string | null;
+  triage_verdict?: string | null;
+  triage_what_happened?: string | null;
+  triage_next_steps?: string[];
+  triage?: TriageResult | null;
 }
 
 export interface AppInfo {

@@ -1,240 +1,199 @@
 # AI-SOAR Orchestration & Automation Blueprint
 
-This document answers Task 2: **how to orchestrate the existing modules (`nai_stix` + BETH DL models) into an automated, production-style AI-SOAR system** suitable for an Information Security project.
+This note describes the **live architecture** of the AI-SOAR system. It covers the Flask API, the local pipeline, the dashboard, and the 3D system map. Old research files and old training models are not part of this architecture.
+
+> [!info] Related notes
+> - [[PROJECT_GUIDE]] — full project guide
+> - [[DEMO_AND_PRESENTATION_GUIDE]] — live demo script
 
 ---
 
 ## 1. End-to-End Architecture
 
 ```mermaid
-flowchart LR
-    subgraph Sources["1. Data Sources"]
-        BETH["BETH / Linux Audit Logs"]
-        STIX["MITRE ATT&CK STIX 2.1 + MISP IOCs"]
+flowchart TB
+    subgraph Inputs["1. Inputs"]
+        EV["Audit events<br/>JSON from API or scenarios"]
+        SIM["Dashboard simulation<br/>4 built-in scenarios"]
+        STIX["Local STIX / MISP bundle<br/>known bad IPs, domains, hashes"]
     end
 
-    subgraph Ingest["2. Ingestion & Normalization"]
-        API["FastAPI / Flask Ingest API"]
-        NORM["preprocessor.py + EventFeaturePipeline"]
+    subgraph Core["2. AI-SOAR core (soar/)"]
+        PIPE["pipeline.py<br/>one event at a time"]
+        DET["detector.py<br/>NumPy hybrid detector"]
+        ENR["enricher.py<br/>MITRE rules + IOC lookup"]
+        RISK["risk.py<br/>0-100 risk score"]
+        TRIAGE["llm_triage.py<br/>structured triage + summary"]
+        PB["playbook_engine.py<br/>match, cooldown, HITL"]
+        CONN["connectors.py<br/>safe response actions"]
+        AUDIT["audit.py<br/>SHA-256 hash chain"]
     end
 
-    subgraph Detect["3. AI Detection Engine"]
-        AE["Autoencoder (OOD Score)"]
-        DL["FNN + 1D-CNN + BiLSTM"]
-        ENS["Weighted Ensemble + Thresholds"]
+    subgraph Storage["3. Storage"]
+        DB[("SQLite<br/>soar/runtime/ai_soar.db")]
     end
 
-    subgraph Enrich["4. Threat Intel Enrichment"]
-        MATCH["MITRE Technique Mapper"]
-        IOC["IOC Lookup (ES or Local JSON)"]
+    subgraph UI["4. Live dashboard"]
+        FLASK["Flask app.py<br/>REST API + static UI"]
+        NEXT["Next.js dashboard<br/>charts, tables, 3D map"]
     end
 
-    subgraph SOAR["5. Orchestration & Response"]
-        RISK["Risk Scorer (0-100)"]
-        PB["YAML Playbook Engine"]
-        HITL["Approval Queue (High-Impact)"]
-        ACT["Response Connectors (Dry-Run / Live)"]
-    end
-
-    subgraph Vis["6. Persistence & Visibility"]
-        DB["SQLite / Elasticsearch"]
-        AUDIT["Hash-Chained Audit Log"]
-        UI["SOC Dashboard / Kibana"]
-    end
-
-    BETH --> API --> NORM
-    NORM --> AE --> ENS
-    NORM --> DL --> ENS
-    ENS -->|score >= threshold| MATCH
-    STIX --> IOC --> MATCH
-    MATCH --> RISK --> PB
-    PB -->|low/medium| ACT
-    PB -->|critical/destructive| HITL --> ACT
-    ACT --> DB --> UI
-    ACT --> AUDIT
-    MATCH --> DB
+    EV --> PIPE
+    SIM --> PIPE
+    STIX --> ENR
+    PIPE --> DET --> ENR --> RISK --> TRIAGE --> PB --> CONN
+    PIPE --> DB
+    PB --> DB
+    CONN --> DB
+    PIPE --> AUDIT
+    PB --> AUDIT
+    CONN --> AUDIT
+    DB --> FLASK --> NEXT
 ```
 
-### Design Principle: Dual-Mode (ELK-Optional)
-Keep **Elasticsearch/Kibana** as an optional backend connector rather than a hard startup dependency:
-- **Standalone Mode (default for fast demos & tests)**: SQLite + local MITRE STIX JSON cache + lightweight web dashboard.
-- **Enterprise Mode (when Docker/ELK is running)**: Same storage interface indexes alerts and playbook runs into Elasticsearch (`soar_alerts`, `soar_actions`, `stix_objects`) for Kibana visualizations.
+The system is local-first. It needs only Python, Flask, SQLite, NumPy and the built dashboard. No external service is required.
 
 ---
 
-## 2. How Each Layer Works & Connects to Your Existing Code
+## 2. Runtime Layers
 
-### Layer 1: Event Ingestion & Queueing
-- **Reuse**: `Preprocessing/preprocessor.py` (`parse_beth_csv_row`) and `Preprocessing/TF-IDF.py` (`EventFeaturePipeline.load`).
-- **Add**: An ingestion endpoint (`POST /api/v1/events`) + a **log replayer** (`scripts/replay_beth.py`) that streams historical BETH CSV rows at configurable speed to simulate live endpoint telemetry during demos.
-- **Buffering**: Maintain a small **per-host ring buffer** of the last `seq_len=10` transformed feature vectors (`collections.deque(maxlen=10)`) so CNN and BiLSTM can run real-time sequence inference instead of batch files.
+### Layer 1 — Event input
 
-### Layer 2: Multi-Model Scoring Service
-- **Load once at startup**:
-  - `Preprocessing/Vectorized_tfidf/artifacts/` (`tfidf_vectorizer.joblib`, `numerical_scaler.joblib`, `kmeans_profiler.joblib`)
-  - `Preprocessing/DL_Models/` (`autoencoder_model.keras`, `fnn_model.keras`, `cnn_model.keras`, `lstm_model.keras`)
-  - `Preprocessing/DL_Models/reports/thresholds.json` + `ensemble_report.json` (weights + `autoencoder_meta.json`)
-- **Output schema per event**:
-  ```json
-  {
-    "alert_id": "evt-9f2c...",
-    "timestamp": 1734812000.42,
-    "host": "ip-10-100-1-26",
-    "source_ip": "10.100.1.26",
-    "event_name": "execve",
-    "process_name": "bash",
-    "pid": 1420,
-    "return_value": -13,
-    "scores": {
-      "autoencoder": 0.91,
-      "fnn": 0.78,
-      "cnn": 0.84,
-      "lstm": 0.87,
-      "ensemble": 0.86
-    },
-    "is_malicious": true
-  }
-  ```
+- `POST /api/v1/events` accepts one standardized audit event. It has `timestamp`, `source_ip` and a `details` object with process, user, syscall, return value, mount namespace and args.
+- The dashboard posts events step by step from `soar/scenarios.py`.
+- `POST /api/v1/simulate` runs a built-in attack burst.
+- `POST /api/v1/replay` replays rows from a local CSV sample into the same API.
 
-### Layer 3: Threat Intelligence Enrichment (`nai_stix`)
-Fix `nai_stix/` by removing `stdout { codec => rubydebug }` noise from `logstash.conf` and turning STIX data into an active **lookup index**:
-1. **Behavioral → MITRE ATT&CK Mapping**:
-   | Syscall / `threat_type` | Context Trigger | MITRE Tactic | Technique ID |
-   | :--- | :--- | :--- | :--- |
-   | `execve` (`Command Execution`) | `bash`, `sh`, `curl`, `wget`, `python` | Execution | **T1059** (Command & Scripting Interpreter) |
-   | `setuid` / `setgid` / `cap_capable` | `returnValue == 0` or `uid == 0` | Privilege Escalation | **T1548** (Abuse Elevation Control) |
-   | `open` / `openat` (`File Access`) | `/etc/shadow`, `/etc/passwd`, `id_rsa` | Credential Access | **T1003 / T1552** (OS Credential Dumping / Unsecured Creds) |
-   | `unlink` / `unlinkat` (`File Deletion`) | logs, history, `/var/log/` | Defense Evasion | **T1070.004** (Indicator Removal) |
-   | `connect` / `socket` (`Network`) | External IP or IOC hit | Command & Control | **T1071** (Application Layer Protocol) |
-   | `chmod` / `fchownat` | `+x` on `/tmp/` or `/dev/shm/` | Persistence / Execution | **T1222** (File & Directory Permissions) |
-2. **IOC Matching**: Match `source_ip`, destination IPs, domains, or hashes from `misp_stix_bundle.json` (and STIX `indicator` patterns stored in ES `stix_objects`).
+### Layer 2 — Detection (`soar/detector.py`)
 
-### Layer 4: Risk Scoring (Reducing Alert Fatigue)
-Combine AI probability, threat intel context, and privilege context into a single transparent **0–100 Risk Score**:
+The live detector is pure NumPy. It loads `soar/runtime/local_hybrid_detector.npz` at startup.
 
-$$\text{Risk} = \min\!\big(100,\; 60 \cdot P_{\text{ensemble}} + 20 \cdot I_{\text{IOC\_hit}} + 10 \cdot I_{\text{root\_or\_priv}} + 10 \cdot I_{\text{repeat\_burst}}\big)$$
+- **18 features** per event: return value sign, root/system user, non-default mount namespace, low PID, PID gap, stack depth, args count, sensitive path keyword, high-risk syscall, privilege syscall, credential access, log deletion, network syscall, permission change, and time delta.
+- **Benign anomaly score**: z-score distance from benign behaviour.
+- **Weighted 2-layer MLP**: class-weighted classifier.
+- **Sequence context**: last 10 scores per host in a ring buffer.
+- **Ensemble**: combines the base score with the rolling average.
+- If no model file exists, the app uses a small heuristic so it still runs.
 
-| Risk Range | Severity | Default Action Mode |
+### Layer 3 — Enrichment (`soar/enricher.py`)
+
+1. **MITRE ATT&CK mapping**: fixed syscall rules with keyword context. For example `setuid` maps to T1548, `openat /etc/shadow` maps to T1552, `connect` maps to T1071.
+2. **IOC matching**: the local STIX/MISP bundle supplies known bad IPs, domains and hashes. The enricher checks the event source IP, process name and args. A match sets `ioc_hit` and adds risk.
+
+### Layer 4 — Risk scoring (`soar/risk.py`)
+
+$$
+\text{Risk} = \min\Big(100,\; 60 \cdot P_{\text{ensemble}} + 20 \cdot I_{\text{IOC}} + 7 \cdot I_{\text{priv}} + 3 \cdot I_{\text{errno}<0} + \min(10,\; 2.5 \cdot (\text{repeat}-1))\Big)
+$$
+
+| Range | Severity | Handling |
 | :--- | :--- | :--- |
-| `0–39` | Info / Low | Log only (no alert) |
-| `40–64` | Medium | Enrich + create alert ticket + notify analyst |
-| `65–84` | High | Auto-execute reversible containment (e.g., temporary IP block, rate-limit, snapshot process metadata) |
-| `85–100` | Critical | Immediate alert + **Human-in-the-Loop approval** (or auto-isolate host if policy enables) |
+| 85 – 100 | `CRITICAL` | High-priority playbook, destructive steps go to HITL |
+| 65 – 84 | `HIGH` | Playbook response with containment |
+| 40 – 64 | `MEDIUM` | Alert, ticket and enrichment |
+| 0 – 39 | `LOW` | No alert unless ML flags it or an IOC matches |
 
----
+### Layer 5 — Triage (`soar/llm_triage.py`)
 
-## 3. Declarative Playbook Engine (Orchestration Core)
+Triage builds a structured record from verified data:
 
-Instead of hardcoding `if/else` actions in Python, define **YAML playbooks** under `soar/playbooks/`. That makes orchestration transparent, auditable, and easy to extend.
+- `verdict` — `TRUE_POSITIVE`, `UNCLEAR` or `FALSE_POSITIVE`
+- `severity`, `alert_time`
+- `what_happened`, `affected`, `evidence`
+- `attack` (tactic, technique ID, technique name)
+- `next_steps`, `recommended_action`
 
-### Example Playbook (`soar/playbooks/priv_esc_response.yml`)
-```yaml
-name: Privilege Escalation Containment
-id: PB-001
-enabled: true
-mode: enforce   # or "dry_run" for safe demo / testing
-match:
-  min_severity: HIGH
-  mitre_techniques:
-    - T1548
-    - T1059
-cooldown_seconds: 300   # prevents alert storm / duplicate blocking per host+IP
+Then it adds a short summary. The summary comes from Ollama, llama.cpp, or a deterministic fallback. The LLM is grounded and cannot change the verdict, severity or MITRE ID.
 
-steps:
-  - action: enrich_host_context
-    description: Fetch recent 10 syscalls & active user sessions for the host.
+### Layer 6 — Playbooks and HITL (`soar/playbook_engine.py`)
 
-  - action: create_incident_ticket
-    severity: "{{ alert.severity }}"
-    summary: "Suspected {{ alert.mitre_name }} on {{ alert.host }} (risk={{ alert.risk_score }})"
+- Three YAML playbooks: `PB-001` (privilege escalation and execution), `PB-002` (credential access and log tampering), `PB-003` (C2 and IOC containment).
+- Matching uses minimum severity and matching techniques.
+- Cooldown dedup uses `(playbook_id, host, source_ip, technique)`. Repeat runs become `SUPPRESSED`.
+- Destructive steps (`terminate_process`, `isolate_host`) pause in `AWAITING_APPROVAL`. An analyst approves or rejects them in the dashboard or API.
 
-  - action: block_source_ip
-    require_approval: false
-    target: "{{ alert.source_ip }}"
-    ttl_minutes: 60
-
-  - action: terminate_process
-    require_approval: true   # destructive -> routes to analyst approval queue
-    host: "{{ alert.host }}"
-    pid: "{{ alert.pid }}"
-
-  - action: notify_webhook
-    channel: soc-alerts
-    message: "PB-001 executed for {{ alert.alert_id }} on {{ alert.host }}"
-```
-
-### Playbook State Machine
 ```mermaid
 stateDiagram-v2
-    [*] --> New
-    New --> Enriched: MITRE + IOC lookup
-    Enriched --> Suppressed: Dedup / Cooldown active
-    Enriched --> Executing: Matched Playbook (auto steps)
-    Executing --> AwaitingApproval: Step has require_approval=true
-    AwaitingApproval --> Executing: Analyst Approves
-    AwaitingApproval --> Rejected: Analyst Rejects
-    Executing --> Resolved: All steps succeeded
-    Executing --> Failed: Step error (logged + retry)
+    [*] --> Matched
+    Matched --> Suppressed: cooldown active
+    Matched --> Executing: cooldown free
+    Executing --> Resolved: all steps succeeded
+    Executing --> AwaitingApproval: step needs approval
+    AwaitingApproval --> Executing: analyst approves
+    AwaitingApproval --> Rejected: analyst rejects
+    Executing --> Failed: step error
     Suppressed --> [*]
     Rejected --> [*]
     Resolved --> [*]
     Failed --> [*]
 ```
 
-### Essential Orchestration Safeguards (Critical for InfoSec Grading!)
-1. **Dry-Run / Simulation Mode by Default**: Response connectors (`block_ip`, `kill_process`, `isolate_host`) write simulated firewall/EDR commands to a state table and log exact OS commands that *would* run (`iptables -A INPUT -s ... -j DROP`), avoiding accidental lockout during demos.
-2. **Idempotency & Cooldowns**: Keyed by `(playbook_id, host, source_ip, technique)` so one noisy attacker generates 1 correlated incident with 50 linked events instead of 50 redundant firewall rules.
-3. **Allowlist / Safeguard Rails**: Never block `127.0.0.1`, gateway IPs, or critical system PIDs (`PID 1`, `sshd` parent).
-4. **Human-in-the-Loop (HITL)**: Destructive actions (`kill_process`, `isolate_host`) pause cleanly in `AwaitingApproval` state until an authorized `admin`/`analyst` approves via API/UI.
-5. **Hash-Chained Audit Log**: Every action stores `prev_hash` + `sha256(record + prev_hash)` in SQLite/JSONL — gives tamper-evident non-repudiation for every AI and analyst decision.
-6. **API Security**: JWT authentication, RBAC (`viewer`, `analyst`, `admin`), input validation (`pydantic`), no secrets in code (`.env`), and rate limiting.
+### Layer 7 — Safe connectors (`soar/connectors.py`)
+
+- Actions: enrich host context, create ticket, block source IP, terminate process, isolate host, notify webhook.
+- `DRY_RUN=true` by default. The app logs the command it would run and does not touch the host.
+- Allowlists protect `127.0.0.1`, private or gateway addresses, PID 0/1/2, `systemd` and `sshd`.
+- Repeat actions return `already_applied`.
+
+### Layer 8 — Audit (`soar/audit.py`)
+
+Each record stores `prev_hash` and `record_hash = sha256(ts | actor | event_type | entity_id | payload_json | prev_hash)`. `GET /api/v1/audit/verify` walks the chain and reports the first broken row. Reset clears operational tables but keeps the audit chain.
 
 ---
 
-## 4. Automation Beyond Runtime: MLOps & Continuous Improvement
+## 3. Storage
 
-An automated AI-SOAR should also automate its **own lifecycle**:
-1. **Scheduled Threat-Intel Refresh**: Cron / background job pulls updated MITRE ATT&CK STIX bundles + MISP IOCs daily, deduplicates by STIX `id` + `modified`, and hot-reloads the matcher.
-2. **Analyst Feedback Loop (Active Learning)**: When an analyst marks an alert **True Positive** or **False Positive** in the dashboard, store that verified event in a feedback table (`feedback_events`).
-3. **Drift Monitoring & Retraining Gate**: Track rolling feature drift (error-return rate, prediction score distribution) and false-positive rate. Trigger a retraining job (`preprocessor → TF-IDF → data_prepare → train_* → ensemble`) that promotes new `.keras` models **only if** validation `PR-AUC` / `F1` beats the current production model (`model_registry.json`).
-4. **CI Checks**: Run unit tests on preprocessing, feature schema, playbook YAML validation, and safeguard allowlists before deployment.
+SQLite file `soar/runtime/ai_soar.db` holds:
+
+- `alerts` (including `triage_verdict`, `triage_next_steps`, `triage_json`, `raw_json`)
+- `playbook_runs`, `approvals`
+- `blocked_ips`, `isolated_hosts`, `tickets`, `terminated_pids`
+- `metrics_counters`
+- `audit_log`
+
+Non-alert events stay in memory (`_event_log`, max 500) for the dashboard and 3D map.
 
 ---
 
-## 5. Proposed Module Layout (Next Implementation Phase)
+## 4. Live Dashboard (`ui/`)
 
-Keep existing folders intact and add a clean `soar/` package alongside them:
+Next.js 14 static export served by Flask from `ui/out`.
 
-```text
-AI_SOAR_1/
-├── nai_stix/                   # Existing ELK + STIX ingestion (cleaned up)
-├── Preprocessing/              # Upgraded ML pipeline (done in Task 1)
-│   ├── preprocessor.py
-│   ├── TF-IDF.py
-│   ├── event_profiler.py
-│   ├── data_prepare.py
-│   └── Model_Training/
-├── soar/                       # New orchestration & automation layer
-│   ├── config.py               # Dual-mode (SQLite / ES), thresholds, dry-run toggle
-│   ├── inference.py            # Loads artifacts + per-host ring buffer + ensemble scorer
-│   ├── enricher.py             # MITRE ATT&CK STIX + MISP IOC enrichment
-│   ├── risk.py                 # Transparent 0-100 risk scoring & severity tiers
-│   ├── playbook_engine.py      # YAML parser, cooldown/dedup, HITL state machine
-│   ├── connectors.py           # Safe Dry-Run/Live response actions + allowlists
-│   ├── audit.py                # Hash-chained tamper-evident audit logger
-│   ├── app.py                  # Flask/FastAPI REST API + JWT/RBAC + dashboard UI
-│   └── playbooks/              # YAML playbooks (priv_esc, cred_access, c2_beacon)
-├── scripts/
-│   └── replay_beth.py          # Streams BETH CSV rows into /api/v1/events for live demos
-└── requirements.txt
+- **Header**: detector engine, LLM backend, playbook and IOC counts, audit chain badge, `DRY_RUN` badge, light/dark toggle.
+- **Tabs**: Command Center, Approvals, Response & Playbooks, Model Benchmarks, Audit Ledger.
+- **Command Center**: KPI cards, live simulation with 4 scenarios, chart cards with mouse-following summaries, 3D system map, and a recent-data table (events and alerts) with expandable details.
+- **Structured triage in details**: verdict, severity, time, what happened, affected items, evidence, ATT&CK mapping and next steps.
+- **3D system map**: nodes for system, AI-SOAR agent, applications, external IPs and files, plus links. Hover shows a summary. Click zooms in and opens a drill panel with charts and events. Full screen is supported.
+- **Polling**: the page fetches data every 5 seconds.
+
+```mermaid
+flowchart LR
+    PIPE["/api/v1/events"] --> DB[("SQLite")]
+    DB --> API["Flask API"]
+    API --> FE["Next.js dashboard"]
+    FE --> POLL["Poll every 5s"]
+    FE --> SIM["Scenario runner<br/>posts events step by step"]
+    SIM --> PIPE
 ```
 
-## 6. Recommended Build Order (Fastest Path to Complete Demo)
+---
 
-| Milestone | Deliverable | Effort |
-| :--- | :--- | :--- |
-| **M1 (Done)** | Fixed BETH preprocessing, leak-free feature artifacts, aligned `float32` tensors, upgraded FNN/CNN/BiLSTM + Autoencoder, proper metrics & ensemble | Completed |
-| **M2** | Install TF/sklearn in Python 3.11/3.12 venv, download BETH CSVs, run pipeline, record real Precision/Recall/F1/PR-AUC table (compare old `0.16` vs new!) | ~1–2 hours |
-| **M3** | Build `soar/` (`enricher.py`, `risk.py`, `playbook_engine.py`, `connectors.py`, `audit.py`) with 3 YAML playbooks + dry-run mode | ~2–3 hours |
-| **M4** | Build `soar/app.py` (REST API + dark SOC dashboard) + `scripts/replay_beth.py` so teammates can see live end-to-end detection → MITRE enrichment → playbook execution | ~2–3 hours |
-| **M5** | Optional: Connect ELK (`nai_stix`) + JWT/RBAC auth + write final InfoSec report & demo recording | ~1–2 hours |
+## 5. Safeguards
+
+- Dry-run mode by default.
+- IP and process allowlists.
+- Mandatory HITL approval for destructive actions.
+- Cooldown deduplication and idempotent actions.
+- Hash-chained audit ledger with live verification.
+- Grounded triage: the LLM cannot change verified fields.
+- Reset keeps the audit trail.
+
+---
+
+## 6. Current Gaps and Next Steps
+
+- No login layer or role-based access.
+- Connectors simulate actions; live firewall or host execution needs hardening.
+- The local IOC bundle is small; a real deployment should refresh feeds.
+- Non-alert events are memory-only.
+- Possible next steps: authentication, analyst feedback, drift monitoring, scheduled IOC refresh, more scenarios.
