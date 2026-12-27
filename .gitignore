@@ -15,3 +15,7 @@ Preprocessing/DL_Data/FNN/*.npy
 Preprocessing/DL_Data/CNN/*.npy
 Preprocessing/DL_Data/LSTM/*.npy
 Demo_record.mp4
+.venv
+.venv/Lib/site-packages/distutils-precedence.pth
+*.pyc
+*.json
