@@ -1,0 +1,20 @@
+id: PB-003
+name: C2 & Threat-Intel IOC Containment
+enabled: true
+min_severity: MEDIUM
+mitre_techniques:
+  - T1071
+ioc_hit_only: false
+cooldown_seconds: 120
+
+steps:
+  - action: enrich_host_context
+    require_approval: false
+  - action: create_incident_ticket
+    require_approval: false
+  - action: block_source_ip
+    require_approval: false
+    ttl_minutes: 180
+  - action: notify_webhook
+    require_approval: false
+    channel: soc-threat-intel

@@ -1,3 +1,4 @@
+# Note: 8.13.0 works; latest Elastic 8.x patch is 8.19.27 (9.x is also available).
 version: "3.8"
 
 services:

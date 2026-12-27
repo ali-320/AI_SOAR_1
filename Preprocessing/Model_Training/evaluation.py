@@ -1,46 +1,63 @@
+import argparse
+import os
+
 import numpy as np
 import tensorflow as tf
 
-batch_size = 32
+from ml_utils import (
+    compute_classification_metrics,
+    load_thresholds,
+    make_binary_focal_loss,
+    print_metrics,
+)
 
-def make_ds(X, y, shuffle=False):
-    ds = tf.data.Dataset.from_tensor_slices((X, y))
-    if shuffle:
-        ds = ds.shuffle(buffer_size=16384, reshuffle_each_iteration=True)
-    # cast on the fly to avoid loading everything into RAM as float64
-    ds = ds.map(lambda a, b: (tf.cast(a, tf.float32), tf.cast(b, tf.float32)),
-                num_parallel_calls=tf.data.AUTOTUNE)
-    ds = ds.batch(batch_size).prefetch(tf.data.AUTOTUNE)
-    return ds
 
-# load fnn model
-model_fnn = tf.keras.models.load_model("./Preprocessing/DL_Models/fnn_model.h5")
+def _predict_batched(model, X_mmap, batch_size=512):
+    preds = []
+    for start in range(0, len(X_mmap), batch_size):
+        xb = np.asarray(X_mmap[start : start + batch_size], dtype=np.float32)
+        preds.append(model.predict(xb, verbose=0).ravel())
+    return np.concatenate(preds).astype(np.float32)
 
-# load test data
-X_test_fnn = np.load("./Preprocessing/DL_Data/FNN/fnn_test_X.npy")
-y_test_fnn = np.load("./Preprocessing/DL_Data/FNN/fnn_test_y.npy")
 
-test_loss_fnn, test_acc_fnn = model_fnn.evaluate(X_test_fnn, y_test_fnn)
-print(f"\nTest accuracy of fnn model: {test_acc_fnn}\n")
+def _resolve_model(models_dir, name):
+    for ext in (".keras", ".h5"):
+        candidate = os.path.join(models_dir, f"{name}_model{ext}")
+        if os.path.exists(candidate):
+            return candidate
+    return None
 
-# load cnn model
-model_cnn = tf.keras.models.load_model("./Preprocessing/DL_Models/cnn_model.h5")
 
-# load test data
-X_test_cnn = np.load("./Preprocessing/DL_Data/CNN/cnn_test_X.npy")
-y_test_cnn = np.load("./Preprocessing/DL_Data/CNN/cnn_test_y.npy")
+def main():
+    parser = argparse.ArgumentParser(description="Evaluate all saved DL models with full security metrics.")
+    parser.add_argument("--dl-dir", default="./Preprocessing/DL_Data")
+    parser.add_argument("--models-dir", default="./Preprocessing/DL_Models")
+    parser.add_argument("--batch-size", type=int, default=512)
+    args = parser.parse_args()
 
-test_loss_cnn, test_acc_cnn = model_cnn.evaluate(X_test_cnn, y_test_cnn)
-print(f"\nTest accuracy of cnn model: {test_acc_cnn}\n")
+    reports_dir = os.path.join(args.models_dir, "reports")
+    thresholds = load_thresholds(reports_dir)
+    custom = {"focal_loss": make_binary_focal_loss()}
 
-# load LSTM model
-model_lstm = tf.keras.models.load_model("./Preprocessing/DL_Models/lstm_model_final.h5")
+    specs = [
+        ("fnn", os.path.join(args.dl_dir, "FNN", "fnn_test_X.npy"), os.path.join(args.dl_dir, "FNN", "fnn_test_y.npy")),
+        ("cnn", os.path.join(args.dl_dir, "CNN", "cnn_test_X.npy"), os.path.join(args.dl_dir, "CNN", "cnn_test_y.npy")),
+        ("lstm", os.path.join(args.dl_dir, "LSTM", "lstm_test_X.npy"), os.path.join(args.dl_dir, "LSTM", "lstm_test_y.npy")),
+    ]
 
-# load test data
-X_test = np.load("./Preprocessing/DL_Data/LSTM/lstm_test_X.npy")
-y_test = np.load("./Preprocessing/DL_Data/LSTM/lstm_test_y.npy")
+    for name, x_path, y_path in specs:
+        model_path = _resolve_model(args.models_dir, name)
+        if not model_path or not os.path.exists(x_path) or not os.path.exists(y_path):
+            print(f"[!] Skipping {name} (missing model or test arrays)")
+            continue
+        model = tf.keras.models.load_model(model_path, custom_objects=custom)
+        X_test = np.load(x_path, mmap_mode="r")
+        y_test = np.load(y_path)
+        probs = _predict_batched(model, X_test, batch_size=args.batch_size)
+        thresh = thresholds.get(name, 0.5)
+        metrics = compute_classification_metrics(y_test, probs, threshold=thresh)
+        print_metrics(f"{name.upper()} Test ({os.path.basename(model_path)})", metrics)
 
-test_ds  = make_ds(X_test,  y_test)
 
-test_loss_lstm, test_acc_lstm = model_lstm.evaluate(test_ds)
-print(f"\nTest accuracy of lstm model: {test_acc_lstm}\n")
+if __name__ == "__main__":
+    main()

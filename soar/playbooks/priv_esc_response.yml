@@ -1,0 +1,22 @@
+id: PB-001
+name: Privilege Escalation & Command Execution Response
+enabled: true
+min_severity: HIGH
+mitre_techniques:
+  - T1548
+  - T1059
+cooldown_seconds: 120
+
+steps:
+  - action: enrich_host_context
+    require_approval: false
+  - action: create_incident_ticket
+    require_approval: false
+  - action: block_source_ip
+    require_approval: false
+    ttl_minutes: 60
+  - action: terminate_process
+    require_approval: true
+  - action: notify_webhook
+    require_approval: false
+    channel: soc-alerts
