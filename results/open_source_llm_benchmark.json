@@ -1,0 +1,81 @@
+{
+  "model": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+  "runtime": "llama.cpp CPU (AVX2)",
+  "load_time_s": 2.67,
+  "avg_latency_s": 4.31,
+  "valid_json_rate": "5/5",
+  "verdict_accuracy": "1/5",
+  "mitre_mapping_accuracy": "1/5",
+  "cases": [
+    {
+      "id": "CASE-1-CRED-ACCESS",
+      "latency_s": 5.16,
+      "valid_json": true,
+      "verdict_ok": false,
+      "mitre_ok": false,
+      "output": {
+        "verdict": "benign",
+        "severity": "MEDIUM",
+        "mitre_technique": "NONE",
+        "recommended_action": "containment step",
+        "reason": "The process is attempting to open the /etc/shadow file, which is not a common or expected file path. This could indicate a potential security issue, such as a misconfiguration or a malicious intent."
+      }
+    },
+    {
+      "id": "CASE-2-PRIVESC",
+      "latency_s": 3.16,
+      "valid_json": true,
+      "verdict_ok": false,
+      "mitre_ok": false,
+      "output": {
+        "verdict": "benign",
+        "severity": "MEDIUM",
+        "mitre_technique": "NONE",
+        "recommended_action": "No containment step",
+        "reason": "The event is a benign setuid command with no malicious intent."
+      }
+    },
+    {
+      "id": "CASE-3-C2-IOC",
+      "latency_s": 5.32,
+      "valid_json": true,
+      "verdict_ok": false,
+      "mitre_ok": false,
+      "output": {
+        "verdict": "benign",
+        "severity": "MEDIUM",
+        "mitre_technique": "NONE",
+        "recommended_action": "containment",
+        "reason": "The host is attempting to connect to a malicious IP address (185.100.87.84) on port 4444, which could indicate a malicious activity."
+      }
+    },
+    {
+      "id": "CASE-4-LOG-TAMPER",
+      "latency_s": 3.74,
+      "valid_json": true,
+      "verdict_ok": false,
+      "mitre_ok": false,
+      "output": {
+        "verdict": "benign",
+        "severity": "MEDIUM",
+        "mitre_technique": "NONE",
+        "recommended_action": "containment step",
+        "reason": "The event 'unlinkat' is benign as it is used to remove a file from the system, which is not typically associated with malicious activities."
+      }
+    },
+    {
+      "id": "CASE-5-BENIGN-FSTAT",
+      "latency_s": 4.17,
+      "valid_json": true,
+      "verdict_ok": true,
+      "mitre_ok": true,
+      "output": {
+        "verdict": "benign",
+        "severity": "MEDIUM",
+        "mitre_technique": "NONE",
+        "recommended_action": "containment step",
+        "reason": "The event 'fstat' indicates that the file descriptor (fd) is 4, which is not a common event for a benign system call."
+      }
+    }
+  ]
+}

@@ -15,7 +15,14 @@ Preprocessing/DL_Data/FNN/*.npy
 Preprocessing/DL_Data/CNN/*.npy
 Preprocessing/DL_Data/LSTM/*.npy
 Demo_record.mp4
-.venv
-.venv/Lib/site-packages/distutils-precedence.pth
+soar/runtime/
+Preprocessing/archive_sample/
+Preprocessing/Vectorized_tfidf/artifacts/
+Preprocessing/Vectorized_tfidf/sorted_*.json
+Preprocessing/DL_Models/reports/
+Preprocessing/DL_Data/meta.json
+__pycache__/
 *.pyc
+.pytest_cache/
+.venv
 *.json
