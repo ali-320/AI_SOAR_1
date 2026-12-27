@@ -13,8 +13,11 @@ from flask import Flask, jsonify, render_template_string, request, send_from_dir
 from Preprocessing.preprocessor import parse_beth_csv_row
 from soar import config
 from soar.pipeline import AISOARPipeline
+from soar.scenarios import SCENARIO_BY_ID, list_scenarios, scenario_events
+from soar.system_view import alerts_to_events, build_system_view
 
 RESULTS_DIR = config.BASE_DIR / "results"
+UI_OUT_DIR = config.BASE_DIR / "ui" / "out"
 
 DASHBOARD_HTML = """
 <!DOCTYPE html>
@@ -321,6 +324,8 @@ def create_app(pipeline: AISOARPipeline | None = None) -> Flask:
 
     @app.route("/")
     def index():
+        if (UI_OUT_DIR / "index.html").exists():
+            return send_from_directory(str(UI_OUT_DIR), "index.html")
         return render_template_string(DASHBOARD_HTML)
 
     @app.route("/results/charts/<path:filename>")
@@ -350,6 +355,17 @@ def create_app(pipeline: AISOARPipeline | None = None) -> Flask:
             return jsonify({})
         with open(p, "r", encoding="utf-8") as f:
             return jsonify(json.load(f))
+
+    @app.route("/api/v1/scenarios")
+    def scenarios():
+        return jsonify(list_scenarios())
+
+    @app.route("/api/v1/system")
+    def system_view():
+        events = pipe.list_events(limit=500)
+        if not events:
+            events = alerts_to_events(pipe.list_alerts(limit=300))
+        return jsonify(build_system_view(events=events, metrics=pipe.get_metrics()))
 
     @app.route("/api/v1/replay", methods=["POST"])
     def replay():
@@ -388,6 +404,14 @@ def create_app(pipeline: AISOARPipeline | None = None) -> Flask:
     @app.route("/api/v1/simulate", methods=["POST"])
     def simulate():
         now = time.time()
+        body = request.get_json(silent=True) or {}
+        scenario_id = body.get("scenario") if isinstance(body, dict) else None
+        if scenario_id:
+            if scenario_id not in SCENARIO_BY_ID:
+                return jsonify({"error": f"Unknown scenario: {scenario_id}"}), 400
+            results_list = [pipe.process_event(ev) for ev in scenario_events(scenario_id, now)]
+            alerted = sum(1 for r in results_list if r.get("alerted"))
+            return jsonify({"simulated": len(results_list), "alerted": alerted, "scenario": scenario_id, "results": results_list})
         demo_events = [
             {
                 "timestamp": now,
@@ -483,6 +507,21 @@ def create_app(pipeline: AISOARPipeline | None = None) -> Flask:
     @app.route("/api/v1/audit/verify")
     def audit_verify():
         return jsonify(pipe.audit.verify_integrity())
+
+    @app.route("/<path:filename>")
+    def ui_asset(filename: str):
+        if UI_OUT_DIR.exists():
+            candidate = (UI_OUT_DIR / filename).resolve()
+            try:
+                candidate.relative_to(UI_OUT_DIR.resolve())
+            except ValueError:
+                return jsonify({"error": "Not found"}), 404
+            if candidate.is_file():
+                return send_from_directory(str(UI_OUT_DIR), filename)
+            index_file = UI_OUT_DIR / "index.html"
+            if index_file.exists():
+                return send_from_directory(str(UI_OUT_DIR), "index.html")
+        return jsonify({"error": "Not found"}), 404
 
     return app
 

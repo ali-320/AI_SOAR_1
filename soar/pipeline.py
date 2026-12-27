@@ -18,6 +18,7 @@ from soar.enricher import ThreatIntelEnricher
 from soar.llm_triage import LocalLLMTriage
 from soar.playbook_engine import PlaybookEngine
 from soar.risk import compute_risk_score
+from soar.system_view import summarize_args
 
 
 class AISOARPipeline:
@@ -39,6 +40,8 @@ class AISOARPipeline:
         self.connectors = ResponseConnectors(audit=self.audit, db_path=self.db_path, dry_run=dry_run)
         self.playbook_engine = PlaybookEngine(audit=self.audit, connectors=self.connectors, db_path=self.db_path)
         self._burst_counts: dict[tuple[str, str], int] = defaultdict(int)
+        self._event_log: list[dict] = []
+        self._event_log_max = 500
         self._init_schema()
 
     def _connect(self):
@@ -132,6 +135,7 @@ class AISOARPipeline:
         # Only promote to alert if malicious by ML, IOC hit, or MEDIUM+ risk
         should_alert = det_res["is_malicious"] or enrichment["ioc_hit"] or risk_res["risk_score"] >= config.SEVERITY_THRESHOLDS["MEDIUM"]
         if not should_alert:
+            self._record_event(event, det_res, enrichment, risk_res, alerted=False)
             return {
                 "alerted": False,
                 "detection": det_res,
@@ -162,6 +166,7 @@ class AISOARPipeline:
             "primary_tactic": enrichment["primary_tactic"],
             "ioc_matches": enrichment["ioc_matches"],
             "ioc_hit": enrichment["ioc_hit"],
+            "args": details.get("args", []) if isinstance(details.get("args", []), list) else [],
         }
 
         # 4) Optional local LLM triage (Ollama) with offline deterministic fallback
@@ -215,6 +220,7 @@ class AISOARPipeline:
             )
             conn.commit()
 
+        self._record_event(event, det_res, enrichment, risk_res, alerted=True, alert=alert, pb_res=pb_res)
         self.audit.log(
             "ai_soar_pipeline",
             "ALERT_CREATED",
@@ -230,6 +236,52 @@ class AISOARPipeline:
         )
         return {"alerted": True, "alert": alert}
 
+    def _record_event(self, event, det_res, enrichment, risk_res, alerted, alert=None, pb_res=None) -> None:
+        details = event.get("details", {}) or {}
+        args = details.get("args", [])
+        args = args if isinstance(args, list) else []
+        path, addr, port = summarize_args(args)
+        triage = (alert or {}).get("triage", {}) or {}
+        pb = pb_res or {} if alerted else {}
+        self._event_log.append(
+            {
+                "ts": float(event.get("timestamp", time.time())),
+                "host": str(details.get("hostName", event.get("source_ip", "unknown"))),
+                "source_ip": str(event.get("source_ip", "unknown")),
+                "process": str(details.get("processName", "unknown")),
+                "pid": int(details.get("processId", 0) or 0),
+                "user_id": int(details.get("userId", -1) if details.get("userId") is not None else -1),
+                "event_name": str(details.get("eventName", "unknown")),
+                "path": path,
+                "addr": addr,
+                "port": port,
+                "return_value": int(details.get("returnValue", 0) or 0),
+                "args": args,
+                "score": det_res["ensemble"],
+                "detection": det_res,
+                "risk_score": risk_res["risk_score"],
+                "risk_factors": risk_res["factors"],
+                "severity": risk_res["severity"],
+                "alerted": bool(alerted),
+                "alert_id": (alert or {}).get("alert_id"),
+                "technique": enrichment["primary_technique"],
+                "technique_name": enrichment["primary_technique_name"],
+                "tactic": enrichment["primary_tactic"],
+                "ioc_hit": bool(enrichment["ioc_hit"]),
+                "ioc_matches": enrichment["ioc_matches"],
+                "playbook_id": pb.get("playbook_id"),
+                "playbook_state": pb.get("state"),
+                "triage_summary": triage.get("summary"),
+                "triage_engine": triage.get("engine"),
+            }
+        )
+        if len(self._event_log) > self._event_log_max:
+            self._event_log = self._event_log[-self._event_log_max:]
+
+    def list_events(self, limit: int = 300) -> list[dict]:
+        """Return recent analyzed event summaries, newest first."""
+        return list(reversed(self._event_log))[:limit]
+
     def list_alerts(self, limit: int = 100) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute("SELECT raw_json FROM alerts ORDER BY ts DESC LIMIT ?", (limit,)).fetchall()
@@ -242,6 +294,7 @@ class AISOARPipeline:
                 conn.execute(f"DELETE FROM {tbl}")
             conn.commit()
         self._burst_counts.clear()
+        self._event_log.clear()
         self.playbook_engine._cooldowns.clear()
         self.detector._host_buffers.clear()
         self.detector._host_last_ts.clear()

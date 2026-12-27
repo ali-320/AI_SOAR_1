@@ -18,6 +18,7 @@ Demo_record.mp4
 soar/runtime/
 Preprocessing/archive_sample/
 Preprocessing/Vectorized_tfidf/artifacts/
+Preprocessing/artifacts/
 Preprocessing/Vectorized_tfidf/sorted_*.json
 Preprocessing/DL_Models/reports/
 Preprocessing/DL_Data/meta.json
@@ -26,3 +27,21 @@ __pycache__/
 .pytest_cache/
 .venv
 *.json
+node_modules
+.next
+
+# UI (Next.js) build output and generated files
+ui/out/
+ui/node_modules/
+ui/.next/
+ui/tsconfig.tsbuildinfo
+ui/next-env.d.ts
+
+# Keep UI project config even though *.json is ignored
+!ui/package.json
+!ui/package-lock.json
+!ui/tsconfig.json
+
+# Local scratch and downloaded template files
+.tmp_templates/
+work-done.txt

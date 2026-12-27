@@ -1,6 +1,6 @@
 # AI-SOAR Evaluation Summary & Benchmark Results
 
-- **Generated (UTC):** `2026-12-23T17:35:06.945213+00:00`
+- **Generated (UTC):** `2026-12-27T13:09:24.322515+00:00`
 - **Dataset Directory:** `Preprocessing\archive_sample`
 - **Splits:** Train `1500` rows (`evil=19`, `sus=51`), Val `500` rows (`evil=53`, `sus=70`), Test `600` rows (`evil=527`, `sus=537`)
 
@@ -39,8 +39,8 @@
 | Evil Containment Rate (Resolved + HITL + Suppressed) | **85.01%** |
 | Clean Benign FPR (`sus=0, evil=0`) | **19.05%** |
 | Benign FP Containment Rate (vs `evil=0`) | 12.33% |
-| Mean Time to Detect (MTTD) | `30.249 ms` |
-| Mean Time to Respond (MTTR) | `28.691 ms` |
+| Mean Time to Detect (MTTD) | `7.805 ms` |
+| Mean Time to Respond (MTTR) | `7.484 ms` |
 | Blocked IPs / Tickets Created | 2 / 10 |
 | Pending HITL Approvals | 6 |
 | SHA-256 Audit Chain Integrity | `valid=True` (1042 records) |

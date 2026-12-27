@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-23T17:35:06.945213+00:00",
+  "generated_at_utc": "2026-12-27T13:09:24.322515+00:00",
   "dataset_dir": "Preprocessing\\archive_sample",
   "splits": {
     "train": {
@@ -18,7 +18,7 @@
       "sus_pos": 537
     }
   },
-  "saved_model_path": "E:\\AI_SOAR\\AI_SOAR_1\\soar\\runtime\\local_hybrid_detector.npz",
+  "saved_model_path": "C:\\Users\\Hp\\Documents\\uni\\7th-Sem\\Information Security\\project\\AI_SOAR_1\\soar\\runtime\\local_hybrid_detector.npz",
   "detection_comparison_on_test_evil": {
     "naive_majority_baseline": {
       "threshold": 0.5,
@@ -158,8 +158,8 @@
     "resolved_alerts": 4,
     "awaiting_approval": 6,
     "alert_compression_ratio": 5.88,
-    "mttd_ms": 30.249,
-    "mttr_ms": 28.691,
+    "mttd_ms": 7.805,
+    "mttr_ms": 7.484,
     "severity_breakdown": {
       "CRITICAL": 143,
       "HIGH": 386,
@@ -183,9 +183,10 @@
       "valid": true,
       "checked_records": 1042,
       "total_records": 1042,
-      "head_hash": "a40a9b03287d838f33b0921b791183021da4124782921314c83522d2d99278f6"
+      "head_hash": "920601ced45dbc51aecdbc5bb08297f746a90a755a7bf492833cf6474df598cd"
     },
     "detector_engine": "local-hybrid-numpy",
+    "llm_backend": "none",
     "ollama_available": false,
     "ollama_model": "foundation-sec-8b",
     "dry_run": true,

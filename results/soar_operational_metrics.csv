@@ -10,8 +10,8 @@ evil_containment_rate,0.8501
 clean_benign_fpr,0.1905
 benign_alert_fpr_vs_evil,0.3014
 false_positive_containment_rate_vs_evil,0.1233
-mttd_ms,30.249
-mttr_ms,28.691
+mttd_ms,7.805
+mttr_ms,7.484
 blocked_ips_count,2
 isolated_hosts_count,0
 tickets_count,10
