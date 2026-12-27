@@ -1,49 +1,47 @@
-Here I am working on a pre-processing module. I have already
-acquired a dataset known as BETH (explained in Beth-data_choosing).
+BETH Preprocessing & Deep Learning Pipeline (Updated)
+======================================================
 
-This dataset contains thousand of cowries logs, categorized
-on the basis of IPs. Additionally, they have a pre-build 
-dataset for ML model training. I would like to train my model
-on this dataset as a prototype to judge the behavior of the
-AI-model, since I have no knowledge in this field, and am 
-studying this field as well.
+Key fixes implemented to raise detection performance above the original ~0.16 baseline:
+1. preprocessor.py
+   - Streams CSV/CSV.GZ to valid standardized JSON with low RAM usage.
+   - Safe signed integer parsing (preserves negative Linux syscall returns like -1, -13).
+   - Safe args parsing (always list of dicts; never crashes TF-IDF on malformed rows).
+   - CLI support (--all for train/val/test at once).
 
-Before all that, I realized that there are some useless
-attributes in the dataset, which are not necessary for training.
+2. TF-IDF.py
+   - Strips hex memory addresses (0x7ffc...), UUIDs, hashes, and bare numbers from TF-IDF.
+   - Adds 14 domain-engineered numerical features (signed log returnValue, error flag,
+     root/system UID, non-default mount namespace, stack depth, sensitive paths, log delta_t, etc.).
+   - Uses RobustScaler + clipping + float32 (halves RAM/disk).
+   - Persists vectorizer, scaler, and feature metadata to Vectorized_tfidf/artifacts/ for live SOAR inference.
 
-I believe that these are the timestamp (why would my model need
-to know when the attack happened), the processID (Since, the OS
-assigns a new processID to every process when it runs).
+3. event_profiler.py
+   - Fits MiniBatchKMeans on TRAINING data ONLY, saves kmeans_profiler.joblib, and predicts val/test (no leakage).
 
-The attributes that I am suspicious about are:
--event_id
--mountNameSpace
--StackAddress
+4. data_prepare.py
+   - Sorts chronologically ONCE so FNN, CNN, LSTM, and Autoencoder are 100% aligned.
+   - Writes float32 sliding windows in vectorized chunks via open_memmap (hardlinks CNN/LSTM to save disk).
+   - Supports --target evil | sus | sus_or_evil while preserving evil ground-truth arrays.
+   - Writes DL_Data/meta.json with align_offset for exact ensemble alignment.
 
-To run the complete the preprocessing module, do the following prompts:
-1. Get the data-set from the link mentioned in BETH-data_choosing.txt.
-This will create an archive folder in your directory.
+5. Model_Training/
+   - Upgraded FNN (BatchNorm + Dropout), 1D-CNN (dual GlobalMax/AvgPooling), BiLSTM, and new benign-only Autoencoder (essential for BETH OOD test split).
+   - Focal loss / balanced class weights + ReduceLROnPlateau + EarlyStopping.
+   - Full security metrics (Precision, Recall, F1, ROC-AUC, PR-AUC, FPR, Confusion Matrix) + validation-tuned thresholds.
+   - Fixed ensemble_models.py with exact row alignment (FNN[align_offset:]) and PR-AUC weight optimization.
 
-2. Now run the proprocessor.py file, this will convert the training,
-testing, validation datasets into json format. Note that, you may 
-have to change the names of the input file.
+Recommended Run Order (after downloading BETH CSVs into Preprocessing/archive/)
+-------------------------------------------------------------------------------
+1. python Preprocessing/preprocessor.py --all
+2. python Preprocessing/TF-IDF.py --max-features 300
+3. python Preprocessing/event_profiler.py --n-clusters 5
+4. python Preprocessing/data_prepare.py --seq-len 10 --target sus_or_evil --include-profile
+   (or --target evil to train strictly on evil labels)
+5. python Preprocessing/Model_Training/train_autoencoder.py
+6. python Preprocessing/Model_Training/train_fnn.py --loss focal
+7. python Preprocessing/Model_Training/train_cnn.py --loss focal
+8. python Preprocessing/Model_Training/train_lstm.py --loss focal
+9. python Preprocessing/Model_Training/ensemble_models.py
+10. python Preprocessing/Model_Training/evaluation.py
 
-3. Now run the TF-IDF.py file. This will create the .npy files in Vectorized_tfidf foder, for the training 
-of the models. Note that currently TF-IDF is only going to take the 500 features out of each dataset.
-You may need to change it in the future.
-
-4. Now run the event_profiler.py file. Check from gpt, that this is going to guess the profiles
-from the previous.npy files, then add these profiles in the .json files. The resulting files 
-will be stored in the profiled folder.
-
-5. Now run the data_prepare.py file. This will create the dataset for the training of the DL models
-in the DL_Data folder.
-
-6. Workflow of everything:
-    1. Download the Beth dataset.
-    2. Run preprocessor.py on the training, testing, and validation datasets.
-    3. Run TF-IDF.py on the outputs of the previous python file.
-    4. Now run event_profiler.py on the output of previous files.
-    5. Now run data_prepare.py on the output of previous files.
-    6. This will generate data on which models can operate.
-In order for just testing, only do the above tasks for test data.
+Note: For TensorFlow compatibility on Windows, Python 3.11 or 3.12 virtualenv is recommended.

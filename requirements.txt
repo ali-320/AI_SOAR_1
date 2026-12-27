@@ -1,0 +1,17 @@
+# Core local AI-SOAR (works on Python 3.11-3.13 without Docker or GPU)
+numpy>=1.26.0,<3.0.0
+pandas>=2.1.0
+flask>=3.0.0
+PyYAML>=6.0.0
+requests>=2.31.0
+tqdm>=4.66.0
+
+# Optional: Full Deep Learning & Classical ML Training Pipeline
+# (Recommended: Python 3.11 or 3.12 virtualenv for TensorFlow compatibility)
+scikit-learn>=1.4.0
+joblib>=1.3.0
+tensorflow>=2.16.0
+xgboost>=2.0.0
+
+# Optional: Threat intelligence ELK stack (nai_stix)
+elasticsearch>=8.13.0,<9.0.0
