@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { MitreIdButton } from "@/components/mitre/MitreContext";
 import { Badge } from "@/components/ui/Badge";
 import type { AlertRecord, Severity, SystemEvent } from "@/lib/api";
 import {
@@ -82,7 +83,6 @@ function EventDetails({ event }: { event: SystemEvent }) {
           { label: "Path", value: event.path || "-" },
           { label: "Address", value: event.addr || "-" },
           { label: "Port", value: event.port || "-" },
-          { label: "Technique", value: `${event.technique || "-"} ${event.technique_name ? `— ${event.technique_name}` : ""}` },
           { label: "Tactic", value: event.tactic || "-" },
           { label: "Alert ID", value: event.alert_id || "-" },
           { label: "Playbook", value: event.playbook_id || "-" },
@@ -90,6 +90,14 @@ function EventDetails({ event }: { event: SystemEvent }) {
           { label: "Triage engine", value: event.triage_engine || "-" },
         ]}
       />
+      {event.technique && (
+        <div>
+          <h5 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+            MITRE ATT&amp;CK technique
+          </h5>
+          <MitreIdButton id={event.technique} name={event.technique_name} />
+        </div>
+      )}
       {event.args && event.args.length > 0 && (
         <div>
           <h5 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
@@ -178,7 +186,6 @@ function AlertDetails({ alert }: { alert: AlertRecord }) {
           { label: "Ensemble score", value: formatScore(alert.ensemble_score) },
           { label: "Risk score", value: `${alert.risk_score}/100` },
           { label: "Severity", value: alert.severity },
-          { label: "Technique", value: `${alert.primary_technique} — ${alert.primary_technique_name}` },
           { label: "Tactic", value: alert.primary_tactic },
           { label: "IOC hit", value: alert.ioc_hit ? "Yes" : "No" },
           { label: "Playbook", value: `${alert.playbook?.playbook_id || "-"} (${alert.playbook?.state || "-"})` },
@@ -186,6 +193,14 @@ function AlertDetails({ alert }: { alert: AlertRecord }) {
           { label: "Respond time", value: alert.respond_ms !== undefined ? `${alert.respond_ms} ms` : "-" },
         ]}
       />
+      {alert.primary_technique && (
+        <div>
+          <h5 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
+            Primary MITRE ATT&amp;CK technique
+          </h5>
+          <MitreIdButton id={alert.primary_technique} name={alert.primary_technique_name} />
+        </div>
+      )}
       {alert.args && alert.args.length > 0 && (
         <div>
           <h5 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
@@ -225,15 +240,9 @@ function AlertDetails({ alert }: { alert: AlertRecord }) {
           <h5 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
             MITRE ATT&CK techniques
           </h5>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-col items-start gap-1.5">
             {alert.mitre_techniques.map((t) => (
-              <span
-                key={t.id}
-                className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-300"
-                title={`${t.name} (${t.tactic})`}
-              >
-                {t.id} — {t.name}
-              </span>
+              <MitreIdButton key={t.id} id={t.id} name={t.name} />
             ))}
           </div>
         </div>
@@ -282,10 +291,16 @@ function AlertDetails({ alert }: { alert: AlertRecord }) {
             </p>
           )}
           {alert.triage.attack && (
-            <p className="text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] leading-relaxed text-gray-500 dark:text-gray-400">
               <span className="font-semibold uppercase tracking-wider">ATT&amp;CK mapping: </span>
-              {alert.triage.attack.tactic} / {alert.triage.attack.technique_id} ({alert.triage.attack.technique_name})
-            </p>
+              <span>{alert.triage.attack.tactic}</span>
+              {alert.triage.attack.technique_id && (
+                <MitreIdButton
+                  id={alert.triage.attack.technique_id}
+                  name={alert.triage.attack.technique_name}
+                />
+              )}
+            </div>
           )}
           <p className="rounded-lg border border-gray-100 bg-gray-50/80 px-2.5 py-2 text-[11px] leading-relaxed text-gray-600 dark:border-gray-800 dark:bg-gray-900/60 dark:text-gray-300">
             {alert.triage.summary}
@@ -536,10 +551,7 @@ export default function RecentTable({
                             <td className="px-2 py-2 text-gray-600 dark:text-gray-300">{e.host}</td>
                             <td className="px-2 py-2 font-mono text-gray-600 dark:text-gray-300">{e.source_ip}</td>
                             <td className="px-2 py-2">
-                              <div className="font-mono text-gray-700 dark:text-gray-200">{e.technique}</div>
-                              <div className="max-w-[200px] truncate text-gray-400 dark:text-gray-500" title={e.technique_name}>
-                                {e.technique_name}
-                              </div>
+                              <MitreIdButton id={e.technique} name={e.technique_name} />
                             </td>
                             <td className="px-2 py-2">
                               <Badge variant={e.alerted ? "error" : "success"}>
@@ -594,10 +606,7 @@ export default function RecentTable({
                               <div className="font-mono text-gray-400 dark:text-gray-500">{a.source_ip}</div>
                             </td>
                             <td className="px-2 py-2">
-                              <div className="font-mono text-gray-700 dark:text-gray-200">{a.primary_technique}</div>
-                              <div className="max-w-[200px] truncate text-gray-400 dark:text-gray-500" title={a.primary_technique_name}>
-                                {a.primary_technique_name}
-                              </div>
+                              <MitreIdButton id={a.primary_technique} name={a.primary_technique_name} />
                             </td>
                             <td className="px-2 py-2">
                               <div className="font-mono text-gray-700 dark:text-gray-200">

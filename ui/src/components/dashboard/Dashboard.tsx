@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Ban,
   BarChart3,
+  CheckCircle2,
   ClipboardCheck,
   Filter,
   Gauge,
@@ -47,6 +48,7 @@ import { cx } from "@/lib/utils";
 import ApprovalsPanel from "./ApprovalsPanel";
 import AuditPanel from "./AuditPanel";
 import ChartCards from "./ChartCards";
+import CustomSimulation from "./CustomSimulation";
 import ModelsPanel from "./ModelsPanel";
 import RecentTable from "./RecentTable";
 import ResponsePanel from "./ResponsePanel";
@@ -107,6 +109,48 @@ function StatCard({
         </div>
       </div>
     </div>
+  );
+}
+
+function DetectorStatusBanner({ metrics }: { metrics: Metrics | null }) {
+  if (!metrics) return null;
+  const active = metrics.detector_model_active === true;
+  return (
+    <section
+      className={cx(
+        "flex flex-col gap-3 rounded-2xl border px-4 py-3.5 shadow-sm sm:flex-row sm:items-center sm:justify-between",
+        active
+          ? "border-emerald-200 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-500/10"
+          : "border-amber-200 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10",
+      )}
+    >
+      <div className="flex items-start gap-3">
+        <span
+          className={cx(
+            "mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-xl text-white shadow-sm",
+            active
+              ? "bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/30"
+              : "bg-gradient-to-br from-amber-500 to-orange-600 shadow-amber-500/30",
+          )}
+        >
+          {active ? <CheckCircle2 className="size-4" /> : <AlertTriangle className="size-4" />}
+        </span>
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-gray-900 dark:text-gray-50">
+            {active ? "Live detector model worked" : "Heuristic fallback was used"}
+          </div>
+          <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-gray-600 dark:text-gray-300">
+            {active
+              ? `The trained detector model (${metrics.detector_engine}) loaded and scored the events.`
+              : `The trained detector model did not load, so AI-SOAR used heuristic rules (${metrics.detector_engine}) instead. Check the model file and restart the backend.`}
+          </p>
+        </div>
+      </div>
+      <Badge variant={active ? "success" : "warning"} className="shrink-0 gap-1.5 px-2 py-1">
+        {active ? <CheckCircle2 className="size-3.5" /> : <AlertTriangle className="size-3.5" />}
+        {active ? "MODEL ACTIVE" : "HEURISTIC FALLBACK"}
+      </Badge>
+    </section>
   );
 }
 
@@ -275,6 +319,16 @@ export default function Dashboard() {
     }));
   }
 
+  function openCustomSimulation() {
+    setTab("command");
+    window.setTimeout(() => {
+      document.getElementById("custom-simulation")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 80);
+  }
+
   async function handleReset() {
     if (
       !window.confirm(
@@ -434,7 +488,7 @@ export default function Dashboard() {
               AI-SOAR Local SOC Command Center
             </h1>
             <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-              Detector: <span className="font-medium text-gray-700 dark:text-gray-300">{metrics?.detector_engine || "loading…"}</span>{" "}
+              Detector engine: <span className="font-medium text-gray-700 dark:text-gray-300">{metrics?.detector_engine || "loading…"}</span>{" "}
               · LLM triage: <span className="font-medium text-gray-700 dark:text-gray-300">{llmLabel}</span>{" "}
               · {metrics?.playbooks_loaded ?? "–"} playbooks · {metrics?.iocs_loaded ?? "–"} IOCs
             </p>
@@ -447,6 +501,30 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <Badge
+            variant={
+              metrics ? (metrics.detector_model_active ? "success" : "warning") : "neutral"
+            }
+            className="gap-1.5"
+            title={
+              metrics?.detector_model_active
+                ? "The trained live detector model loaded and scored the events."
+                : "The trained detector model is not loaded. Heuristic rules are used instead."
+            }
+          >
+            {metrics ? (
+              metrics.detector_model_active ? (
+                <CheckCircle2 className="size-3.5" />
+              ) : (
+                <AlertTriangle className="size-3.5" />
+              )
+            ) : null}
+            {metrics
+              ? metrics.detector_model_active
+                ? "Live detector model active"
+                : "Heuristic fallback active"
+              : "Detector: …"}
+          </Badge>
           <Badge variant={auditValid ? "success" : "error"}>
             {auditValid
               ? `Audit chain OK (${metrics?.audit_integrity.total_records ?? 0})`
@@ -624,6 +702,9 @@ export default function Dashboard() {
               )}
             </section>
 
+            {/* Detector model status: live model or heuristic fallback */}
+            <DetectorStatusBanner metrics={metrics} />
+
             {/* KPI cards */}
             <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-4">
               {kpis.map((k) => (
@@ -670,8 +751,11 @@ export default function Dashboard() {
                   </p>
                 </div>
               </div>
-              <System3D view={view} />
+              <System3D view={view} onOpenCustomSimulation={openCustomSimulation} />
             </section>
+
+            {/* Custom simulation lab */}
+            <CustomSimulation onUpdated={() => refreshAll(false)} />
 
             {/* Recent data table */}
             <RecentTable events={view?.events || []} alerts={alerts} />

@@ -13,7 +13,7 @@ from flask import Flask, jsonify, render_template_string, request, send_from_dir
 from Preprocessing.preprocessor import parse_beth_csv_row
 from soar import config
 from soar.pipeline import AISOARPipeline
-from soar.scenarios import SCENARIO_BY_ID, list_scenarios, scenario_events
+from soar.scenarios import (SCENARIO_BY_ID, build_custom_event, custom_options, list_scenarios, scenario_events)
 from soar.system_view import alerts_to_events, build_system_view
 
 RESULTS_DIR = config.BASE_DIR / "results"
@@ -359,6 +359,54 @@ def create_app(pipeline: AISOARPipeline | None = None) -> Flask:
     @app.route("/api/v1/scenarios")
     def scenarios():
         return jsonify(list_scenarios())
+
+    @app.route("/api/v1/mitre")
+    def mitre_list():
+        return jsonify(pipe.mitre_list())
+
+    @app.route("/api/v1/mitre/<path:technique_id>")
+    def mitre_detail(technique_id: str):
+        key = str(technique_id or "UNKNOWN").upper()
+        known = pipe.mitre_list()
+        known_ids = {str(item.get("id")) for item in known}
+        if key not in known_ids and key != "UNKNOWN":
+            return jsonify({"error": f"Unknown MITRE technique: {technique_id}"}), 404
+        return jsonify(pipe.mitre_detail(key))
+
+    @app.route("/api/v1/custom-simulation/options")
+    def custom_simulation_options():
+        events = pipe.list_events(limit=500)
+        alerts = pipe.list_alerts(limit=300)
+        known_apps = sorted({str(e.get("process")) for e in events if e.get("process")} | {str(a.get("process_name")) for a in alerts if a.get("process_name")})
+        known_hosts = sorted({str(e.get("host")) for e in events if e.get("host")} | {str(a.get("host")) for a in alerts if a.get("host")})
+        known_ips = set(pipe.enricher.ioc_ips.keys())
+        for e in events:
+            if e.get("addr"):
+                known_ips.add(str(e.get("addr")))
+            if e.get("source_ip"):
+                src = str(e.get("source_ip"))
+                try:
+                    import ipaddress
+                    ip = ipaddress.ip_address(src)
+                    if not ip.is_private and not ip.is_loopback:
+                        known_ips.add(src)
+                except ValueError:
+                    pass
+        return jsonify(custom_options(known_apps=known_apps, known_hosts=known_hosts, known_ips=sorted(known_ips)))
+
+    @app.route("/api/v1/custom-events", methods=["POST"])
+    def custom_event():
+        payload = request.get_json(silent=True) or {}
+        if isinstance(payload, dict) and "step" in payload:
+            spec = payload.get("step")
+        else:
+            spec = payload
+        try:
+            event = build_custom_event(spec, now=time.time())
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        result = pipe.process_event(event)
+        return jsonify({"event": event, "result": result})
 
     @app.route("/api/v1/system")
     def system_view():

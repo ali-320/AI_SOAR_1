@@ -16,6 +16,7 @@ from soar.connectors import ResponseConnectors
 from soar.detector import LocalHybridDetector
 from soar.enricher import ThreatIntelEnricher
 from soar.llm_triage import LocalLLMTriage
+from soar.mitre_catalog import MITRE_CATALOG, technique_details
 from soar.playbook_engine import PlaybookEngine
 from soar.risk import compute_risk_score
 from soar.system_view import summarize_args
@@ -297,6 +298,128 @@ class AISOARPipeline:
         if len(self._event_log) > self._event_log_max:
             self._event_log = self._event_log[-self._event_log_max:]
 
+    def _mitre_usage(self) -> dict:
+        usage = {tid: {"events": 0, "alerts": 0, "apps": {}, "recent": []} for tid in MITRE_CATALOG}
+
+        def bucket(tid: str) -> dict:
+            if tid not in usage:
+                usage[tid] = {"events": 0, "alerts": 0, "apps": {}, "recent": []}
+            return usage[tid]
+
+        def add_app(u: dict, proc: str, host: str, event_name: str, alerted: bool, ts: float) -> None:
+            app = u["apps"].setdefault(
+                proc,
+                {"name": proc, "events": 0, "alerts": 0, "hosts": [], "syscalls": {}, "last_seen": ts},
+            )
+            app["events"] += 1
+            if alerted:
+                app["alerts"] += 1
+            if host and host not in app["hosts"]:
+                app["hosts"].append(host)
+            app["syscalls"][event_name] = app["syscalls"].get(event_name, 0) + 1
+            app["last_seen"] = max(float(app["last_seen"]), ts)
+
+        def add_recent(u: dict, entry: dict) -> None:
+            if len(u["recent"]) < 20:
+                u["recent"].append(entry)
+
+        for e in self.list_events(1000):
+            tid = str(e.get("technique") or "")
+            if not tid or tid == "UNKNOWN":
+                continue
+            ts = float(e.get("ts") or 0.0)
+            proc = str(e.get("process") or "unknown")
+            host = str(e.get("host") or "unknown")
+            evt = str(e.get("event_name") or "unknown")
+            alerted = bool(e.get("alerted"))
+            u = bucket(tid)
+            u["events"] += 1
+            if alerted:
+                u["alerts"] += 1
+            add_app(u, proc, host, evt, alerted, ts)
+            add_recent(
+                u,
+                {
+                    "ts": ts,
+                    "process": proc,
+                    "host": host,
+                    "event_name": evt,
+                    "severity": e.get("severity"),
+                    "risk_score": e.get("risk_score"),
+                    "alert_id": e.get("alert_id"),
+                    "alerted": alerted,
+                },
+            )
+
+        # Saved alerts can list more than one technique for the same event.
+        for a in self.list_alerts(200):
+            primary = a.get("primary_technique")
+            ts = float(a.get("timestamp") or 0.0)
+            proc = str(a.get("process_name") or "unknown")
+            host = str(a.get("host") or "unknown")
+            evt = str(a.get("event_name") or "unknown")
+            for t in a.get("mitre_techniques") or []:
+                tid = str(t.get("id") or "")
+                if not tid or tid == primary or tid == "UNKNOWN":
+                    continue
+                u = bucket(tid)
+                u["alerts"] += 1
+                add_app(u, proc, host, evt, True, ts)
+                add_recent(
+                    u,
+                    {
+                        "ts": ts,
+                        "process": proc,
+                        "host": host,
+                        "event_name": evt,
+                        "severity": a.get("severity"),
+                        "risk_score": a.get("risk_score"),
+                        "alert_id": a.get("alert_id"),
+                        "alerted": True,
+                    },
+                )
+        return usage
+
+    def mitre_list(self) -> list[dict]:
+        usage = self._mitre_usage()
+        items = []
+        seen = set()
+        for tid in MITRE_CATALOG:
+            item = technique_details(tid)
+            u = usage.get(tid, {"events": 0, "alerts": 0, "apps": {}, "recent": []})
+            apps = sorted(u["apps"].values(), key=lambda x: (-x["events"], x["name"]))
+            item.update({"events": u["events"], "alerts": u["alerts"], "apps": apps})
+            items.append(item)
+            seen.add(tid)
+        for tid, u in usage.items():
+            if tid in seen:
+                continue
+            item = technique_details(tid)
+            apps = sorted(u["apps"].values(), key=lambda x: (-x["events"], x["name"]))
+            item.update({"events": u["events"], "alerts": u["alerts"], "apps": apps})
+            items.append(item)
+        return items
+
+    def mitre_detail(self, tid: str) -> dict:
+        key = str(tid or "UNKNOWN")
+        usage = self._mitre_usage().get(key, {"events": 0, "alerts": 0, "apps": {}, "recent": []})
+        base = technique_details(key)
+        if key == "UNKNOWN":
+            base["name"] = "Unmapped Activity"
+            base["description"] = "No MITRE ATT&CK rule matched these events."
+            base["detection"] = "The event syscall and context did not match any local technique rule."
+            base["url"] = "https://attack.mitre.org/"
+        apps = sorted(usage["apps"].values(), key=lambda x: (-x["events"], x["name"]))
+        base.update(
+            {
+                "events": usage["events"],
+                "alerts": usage["alerts"],
+                "apps": apps,
+                "recent_events": usage["recent"][:20],
+            }
+        )
+        return base
+
     def list_events(self, limit: int = 300) -> list[dict]:
         """Return recent analyzed event summaries, newest first."""
         return list(reversed(self._event_log))[:limit]
@@ -365,6 +488,9 @@ class AISOARPipeline:
             "pending_approvals_count": len(self.playbook_engine.list_approvals(status="PENDING")),
             "audit_integrity": integrity,
             "detector_engine": "local-hybrid-numpy" if self.detector.mean is not None else "heuristic-untrained",
+            "detector_model_active": self.detector.mean is not None,
+            "detector_model_path": str(config.LOCAL_MODEL_PATH),
+            "detector_status": "live-model" if self.detector.mean is not None else "heuristic-fallback",
             "llm_backend": self.llm_triage.detect_backend(),
             "ollama_available": self.llm_triage.is_available(),
             "ollama_model": self.llm_triage.model,

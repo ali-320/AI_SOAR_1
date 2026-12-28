@@ -20,6 +20,7 @@ import {
   YAxis,
 } from "recharts";
 
+import { MitreIdButton, useMitre } from "@/components/mitre/MitreContext";
 import type { AlertRecord, Metrics, SystemEvent, SystemView } from "@/lib/api";
 import { SEVERITY_COLORS, SEVERITY_ORDER } from "@/lib/format";
 import { buildAlertBuckets, buildEventBuckets } from "@/lib/series";
@@ -54,7 +55,7 @@ function SummaryPortal({
     >
       <div className="flex items-center gap-2 text-xs font-semibold text-gray-900 dark:text-gray-50">
         {color && <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />}
-        <span className="truncate">{title}</span>
+        <span className="break-words">{title}</span>
       </div>
       {subtitle && (
         <p className="mt-1 text-[10px] leading-snug text-gray-500 dark:text-gray-400">{subtitle}</p>
@@ -149,7 +150,7 @@ const TECHNIQUE_NAMES: Record<string, string> = {
   "T1070.004": "Indicator Removal: File Deletion",
   T1071: "Application Layer Protocol",
   T1222: "File and Directory Permissions Modification",
-  T1620: "Reflective Code Loading / FS Manipulation",
+  T1620: "Reflective Code Loading",
   T1562: "Impair Defenses",
 };
 
@@ -165,6 +166,7 @@ export default function ChartCards({
   view: SystemView | null;
 }) {
   const { resolvedTheme } = useTheme();
+  const { catalog } = useMitre();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
@@ -226,18 +228,19 @@ export default function ChartCards({
     return Object.entries(src)
       .map(([name, value]) => {
         const info = techniqueInfo.get(name);
+        const cat = catalog.find((c) => c.id.toUpperCase() === name.toUpperCase());
         return {
           name,
           value: Number(value || 0),
-          techniqueName: info?.name || TECHNIQUE_NAMES[name] || "MITRE ATT&CK technique",
-          tactic: info?.tactic || "-",
+          techniqueName: cat?.name || info?.name || TECHNIQUE_NAMES[name] || "Unmapped Activity",
+          tactic: cat?.tactic || info?.tactic || "-",
           total,
         };
       })
       .filter((d) => d.value > 0)
       .sort((a, b) => b.value - a.value)
       .slice(0, 6);
-  }, [metrics, techniqueInfo]);
+  }, [metrics, techniqueInfo, catalog]);
 
   // Tactics --------------------------------------------------------------
   const tacticData = useMemo(() => {
@@ -274,7 +277,6 @@ export default function ChartCards({
 
   const timelineHover = usePointer();
   const severityHover = usePointer();
-  const techniqueHover = usePointer();
   const tacticHover = usePointer();
   const appHover = usePointer();
 
@@ -479,64 +481,37 @@ export default function ChartCards({
       {/* 3. Top MITRE techniques */}
       <ChartShell
         title="Top MITRE ATT&CK Techniques"
-        subtitle="Count of alerts for each technique."
+        subtitle="Full technique names. Click any ID for details and mapped apps."
         value={`${techniqueData.length} techniques`}
         icon={<Crosshair className="size-3.5" />}
       >
         {techniqueData.length ? (
-          <div className="h-52" onMouseMove={techniqueHover.onMouseMove}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={techniqueData}
-                layout="vertical"
-                margin={{ top: 2, right: 16, left: 4, bottom: 0 }}
-                barSize={18}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} horizontal={false} />
-                <XAxis
-                  type="number"
-                  allowDecimals={false}
-                  tick={{ fontSize: 10, fill: tickFill }}
-                  tickLine={false}
-                  axisLine={false}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="name"
-                  width={72}
-                  tick={{ fontSize: 10, fill: tickFill }}
-                  tickLine={false}
-                  axisLine={false}
-                />
-                <Tooltip
-                  cursor={{ fill: cursorFill }}
-                  content={(props: any) => {
-                    if (!props.active || !props.payload?.length) return null;
-                    const d = props.payload[0].payload;
-                    const share = d.total ? ((d.value / d.total) * 100).toFixed(1) : "0";
-                    return (
-                      <SummaryPortal
-                        x={techniqueHover.pos.x}
-                        y={techniqueHover.pos.y}
-                        title={`${d.name} — ${d.techniqueName}`}
-                        subtitle={`Tactic: ${d.tactic}`}
-                        color="#6366f1"
-                        rows={[
-                          { label: "Alerts", value: String(d.value) },
-                          { label: "Share of alerts", value: `${share}%` },
-                          { label: "Technique ID", value: d.name },
-                        ]}
+          <div className="space-y-3">
+            {techniqueData.map((d, i) => {
+              const max = Math.max(...techniqueData.map((x) => x.value), 1);
+              return (
+                <div key={d.name}>
+                  <div className="flex items-start justify-between gap-2">
+                    <MitreIdButton id={d.name} name={d.techniqueName} className="!border-transparent !bg-transparent !px-0 !shadow-none" />
+                    <span className="shrink-0 font-mono text-xs font-bold text-gray-800 dark:text-gray-100">
+                      {d.value}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-white/5">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.max(4, (d.value / max) * 100)}%`,
+                          background: ["#6366f1", "#8b5cf6", "#0ea5e9", "#f59e0b", "#ef4444", "#10b981"][i % 6],
+                        }}
                       />
-                    );
-                  }}
-                />
-                <Bar dataKey="value" radius={[0, 4, 4, 0]} isAnimationActive={false}>
-                  {techniqueData.map((d, i) => (
-                    <Cell key={d.name} fill={["#6366f1", "#8b5cf6", "#0ea5e9", "#f59e0b", "#ef4444", "#10b981"][i % 6]} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+                    </div>
+                    <span className="shrink-0 text-[9px] text-gray-400 dark:text-gray-500">{d.tactic}</span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <EmptyChart text="No techniques mapped yet." />

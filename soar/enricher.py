@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from soar import config
+from soar.mitre_catalog import technique_details, UNKNOWN_TECHNIQUE
 
 _IPV4_PATTERN = re.compile(r"ipv4-addr:value\s*=\s*'([^']+)'")
 _DOMAIN_PATTERN = re.compile(r"domain-name:value\s*=\s*'([^']+)'")
@@ -133,21 +134,23 @@ class ThreatIntelEnricher:
             tid = rule["technique_id"]
             if tid not in seen:
                 seen.add(tid)
+                details = technique_details(tid, rule["technique_name"], rule["tactic"])
                 techniques.append(
                     {
                         "id": tid,
-                        "name": rule["technique_name"],
-                        "tactic": rule["tactic"],
+                        "name": details["name"],
+                        "tactic": details["tactic"],
                     }
                 )
 
         # Fallback generic mapping for execve/open even without sensitive keyword
         if not techniques and event_name == "execve":
+            fallback = technique_details("T1059")
             techniques.append(
                 {
                     "id": "T1059",
-                    "name": "Command and Scripting Interpreter",
-                    "tactic": "Execution",
+                    "name": fallback["name"],
+                    "tactic": fallback["tactic"],
                 }
             )
 
@@ -168,9 +171,9 @@ class ThreatIntelEnricher:
 
         return {
             "mitre_techniques": techniques,
-            "primary_technique": techniques[0]["id"] if techniques else "UNKNOWN",
-            "primary_technique_name": techniques[0]["name"] if techniques else "Unmapped Activity",
-            "primary_tactic": techniques[0]["tactic"] if techniques else "Unknown",
+            "primary_technique": techniques[0]["id"] if techniques else UNKNOWN_TECHNIQUE["id"],
+            "primary_technique_name": techniques[0]["name"] if techniques else UNKNOWN_TECHNIQUE["name"],
+            "primary_tactic": techniques[0]["tactic"] if techniques else UNKNOWN_TECHNIQUE["tactic"],
             "ioc_matches": ioc_matches,
             "ioc_hit": len(ioc_matches) > 0,
         }

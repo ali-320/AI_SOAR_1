@@ -24,6 +24,7 @@ import {
   KeyValueGrid,
   SectionTitle,
 } from "@/components/charts/MiniCharts";
+import { MitreIdButton } from "@/components/mitre/MitreContext";
 import { Badge } from "@/components/ui/Badge";
 import type {
   AiSoarInfo,
@@ -250,7 +251,12 @@ function AiDetails({ view }: { view: SystemView }) {
           { label: "Pending approvals", value: String(ai.pending_approvals) },
           { label: "Blocked IPs", value: String(ai.blocked_ips) },
           { label: "Tickets", value: String(ai.tickets) },
-          { label: "Detector", value: ai.detector_engine },
+          {
+            label: "Detector",
+            value: ai.detector_model_active
+              ? `${ai.detector_engine} (model active)`
+              : `${ai.detector_engine} (heuristic fallback)`,
+          },
           { label: "LLM triage", value: ai.llm_backend },
           { label: "Mode", value: ai.dry_run ? "DRY_RUN" : "ENFORCE" },
           { label: "Playbooks loaded", value: String(ai.playbooks_loaded) },
@@ -269,11 +275,20 @@ function AiDetails({ view }: { view: SystemView }) {
       </div>
       <div className="space-y-1.5">
         <SectionTitle>Top MITRE techniques seen</SectionTitle>
-        <BarList
-          data={Object.entries(ai.top_techniques || {}).map(([k, v]) => ({ label: k, value: Number(v) }))}
-          emptyText="No techniques mapped yet."
-          colorful={false}
-        />
+        {Object.entries(ai.top_techniques || {}).length ? (
+          <div className="space-y-1.5">
+            {Object.entries(ai.top_techniques || {}).map(([k, v]) => (
+              <div key={k} className="flex items-center justify-between gap-2">
+                <MitreIdButton id={k} />
+                <span className="shrink-0 font-mono text-[10px] font-semibold text-gray-600 dark:text-gray-300">
+                  {Number(v)}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <span className="text-[11px] text-gray-400 dark:text-gray-500">No techniques mapped yet.</span>
+        )}
       </div>
       <div className="space-y-1.5">
         <SectionTitle>Events analyzed over time</SectionTitle>
@@ -429,7 +444,11 @@ function AppDetails({ view, app }: { view: SystemView; app: AppInfo }) {
       {app.techniques.length > 0 && (
         <div className="space-y-1.5">
           <SectionTitle>MITRE techniques</SectionTitle>
-          <ChipList items={app.techniques} tone="danger" />
+          <div className="flex flex-col items-start gap-1.5">
+            {app.techniques.map((tid) => (
+              <MitreIdButton key={tid} id={tid} />
+            ))}
+          </div>
         </div>
       )}
       {app.triage_summaries.length > 0 && (
@@ -648,7 +667,11 @@ function LinkDetails({ view, link }: { view: SystemView; link: LinkInfo }) {
         {app && app.techniques.length > 0 && (
           <div className="space-y-1.5">
             <SectionTitle>MITRE techniques</SectionTitle>
-            <ChipList items={app.techniques} tone="danger" />
+            <div className="flex flex-col items-start gap-1.5">
+              {app.techniques.map((tid) => (
+                <MitreIdButton key={tid} id={tid} />
+              ))}
+            </div>
           </div>
         )}
         <div className="space-y-1.5">

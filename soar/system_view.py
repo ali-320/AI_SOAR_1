@@ -567,6 +567,8 @@ def build_system_view(events: list[dict], metrics: dict) -> dict:
         "pending_approvals": int(metrics.get("pending_approvals_count", 0) or 0),
         "tickets": int(metrics.get("tickets_count", 0) or 0),
         "detector_engine": metrics.get("detector_engine", "unknown"),
+        "detector_model_active": bool(metrics.get("detector_model_active", False)),
+        "detector_status": metrics.get("detector_status", "heuristic-fallback"),
         "llm_backend": metrics.get("llm_backend", "unknown"),
         "ollama_model": metrics.get("ollama_model", ""),
         "dry_run": bool(metrics.get("dry_run", True)),

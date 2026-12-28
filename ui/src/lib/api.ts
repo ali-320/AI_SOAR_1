@@ -26,6 +26,9 @@ export interface Metrics {
   pending_approvals_count: number;
   audit_integrity: AuditIntegrity;
   detector_engine: string;
+  detector_model_active?: boolean;
+  detector_model_path?: string;
+  detector_status?: string;
   llm_backend: string;
   ollama_available: boolean;
   ollama_model: string;
@@ -100,6 +103,45 @@ export interface Technique {
   id: string;
   name: string;
   tactic: string;
+}
+
+export interface MitreAppMapping {
+  name: string;
+  events: number;
+  alerts: number;
+  hosts: string[];
+  syscalls: Record<string, number>;
+  last_seen: number;
+}
+
+export interface MitreTechnique {
+  id: string;
+  name: string;
+  tactic: string;
+  description: string;
+  detection: string;
+  url: string;
+  events?: number;
+  alerts?: number;
+  apps?: MitreAppMapping[];
+}
+
+export interface MitreRecentEvent {
+  ts: number;
+  process: string;
+  host: string;
+  event_name: string;
+  severity?: Severity | null;
+  risk_score?: number | null;
+  alert_id?: string | null;
+  alerted: boolean;
+}
+
+export interface MitreTechniqueDetail extends MitreTechnique {
+  events: number;
+  alerts: number;
+  apps: MitreAppMapping[];
+  recent_events: MitreRecentEvent[];
 }
 
 export interface AlertRecord {
@@ -218,6 +260,69 @@ export interface Scenario {
   description: string;
   severity_hint: string;
   steps: ScenarioStep[];
+}
+
+export interface CustomProgramOption {
+  name: string;
+  label: string;
+  pid: number;
+  ppid: number;
+  existing?: boolean;
+}
+
+export interface CustomActionOption {
+  id: string;
+  label: string;
+  event_name: string;
+  event_id: number;
+  threat_type: string;
+  description: string;
+  default_return: number;
+  default_uid: number;
+  default_path: string;
+  is_attack: boolean;
+}
+
+export interface CustomOptions {
+  programs: CustomProgramOption[];
+  actions: CustomActionOption[];
+  hosts: string[];
+  known_ips: string[];
+  defaults: { host: string; source_ip: string; target_ip: string; port: number };
+}
+
+export interface CustomStepSpec {
+  program: string;
+  action: string;
+  host?: string;
+  source_ip?: string;
+  target_ip?: string;
+  port?: number;
+  path?: string;
+  argv?: string;
+  uid?: "auto" | "root" | "user";
+  return_value?: number | string;
+  cap?: string;
+  mode?: string;
+}
+
+export interface CustomEventResponse {
+  event: Record<string, unknown>;
+  result: {
+    alerted: boolean;
+    alert?: AlertRecord;
+    detection?: Record<string, number | string | boolean>;
+    risk?: { risk_score: number; severity: Severity; factors: Record<string, number> };
+    enrichment?: {
+      primary_technique: string;
+      primary_technique_name: string;
+      primary_tactic: string;
+      ioc_hit: boolean;
+      techniques?: Technique[];
+    };
+    detect_ms?: number;
+    [key: string]: unknown;
+  };
 }
 
 export interface SystemEvent {
@@ -394,6 +499,8 @@ export interface AiSoarInfo {
   pending_approvals: number;
   tickets: number;
   detector_engine: string;
+  detector_model_active?: boolean;
+  detector_status?: string;
   llm_backend: string;
   ollama_model: string;
   dry_run: boolean;
@@ -450,6 +557,15 @@ export const api = {
   llmBenchmark: () => request<LlmBenchmark>("/api/v1/llm-benchmark"),
   scenarios: () => request<Scenario[]>("/api/v1/scenarios"),
   system: () => request<SystemView>("/api/v1/system"),
+  mitre: () => request<MitreTechnique[]>("/api/v1/mitre"),
+  mitreDetail: (id: string) =>
+    request<MitreTechniqueDetail>(`/api/v1/mitre/${encodeURIComponent(id)}`),
+  customOptions: () => request<CustomOptions>("/api/v1/custom-simulation/options"),
+  customEvent: (step: CustomStepSpec) =>
+    request<CustomEventResponse>("/api/v1/custom-events", {
+      method: "POST",
+      body: JSON.stringify(step),
+    }),
   decide: (id: string, approve: boolean) =>
     request<{ ok: boolean; status: string }>(`/api/v1/approvals/${id}/decide`, {
       method: "POST",

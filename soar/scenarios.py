@@ -312,3 +312,288 @@ def scenario_events(scenario_id: str, start_ts: float) -> list[dict]:
         ev["timestamp"] = start_ts + float(step["offset"])
         events.append(ev)
     return events
+
+
+# ---------------------------------------------------------------------------
+# Custom simulation menu and builder (used by the dashboard simulation lab)
+# ---------------------------------------------------------------------------
+
+CUSTOM_PROGRAMS = [
+    {"name": "systemd", "label": "systemd (init / daemon)", "pid": 520, "ppid": 1},
+    {"name": "sshd", "label": "sshd (remote login)", "pid": 820, "ppid": 1},
+    {"name": "nginx", "label": "nginx (web server)", "pid": 1120, "ppid": 1},
+    {"name": "cron", "label": "cron (scheduler)", "pid": 900, "ppid": 1},
+    {"name": "journald", "label": "journald (log daemon)", "pid": 410, "ppid": 1},
+    {"name": "worker", "label": "worker (background job)", "pid": 1800, "ppid": 1},
+    {"name": "apt-get", "label": "apt-get (package manager)", "pid": 1500, "ppid": 1},
+    {"name": "bash", "label": "bash (shell)", "pid": 2400, "ppid": 1200},
+    {"name": "sh", "label": "sh (POSIX shell)", "pid": 2440, "ppid": 2400},
+    {"name": "python3", "label": "python3 (interpreter)", "pid": 2510, "ppid": 2400},
+    {"name": "curl", "label": "curl (HTTP client)", "pid": 2450, "ppid": 2400},
+    {"name": "wget", "label": "wget (downloader)", "pid": 2430, "ppid": 2400},
+    {"name": "scp", "label": "scp (file copy)", "pid": 2422, "ppid": 2400},
+    {"name": "cat", "label": "cat (file reader)", "pid": 2415, "ppid": 2400},
+    {"name": "nc", "label": "nc (netcat)", "pid": 2460, "ppid": 2400},
+]
+
+CUSTOM_ACTIONS = [
+    {
+        "id": "connect",
+        "label": "Network connection — connect (C2 / network)",
+        "event_name": "connect",
+        "event_id": 42,
+        "threat_type": "Network Connection",
+        "description": "Create an outbound connection to an IP and port. A new IP appears in the 3D map.",
+        "default_return": -111,
+        "default_uid": 0,
+        "default_path": "",
+        "is_attack": True,
+    },
+    {
+        "id": "openat",
+        "label": "File / credential access — openat (e.g. /etc/shadow)",
+        "event_name": "openat",
+        "event_id": 257,
+        "threat_type": "File Access",
+        "description": "Try to open a sensitive file path such as /etc/shadow or /root/.ssh/id_rsa.",
+        "default_return": -13,
+        "default_uid": 0,
+        "default_path": "/etc/shadow",
+        "is_attack": True,
+    },
+    {
+        "id": "execve",
+        "label": "Run command / payload — execve",
+        "event_name": "execve",
+        "event_id": 59,
+        "threat_type": "Command Execution",
+        "description": "Execute a payload or command path, for example /tmp/payload.sh.",
+        "default_return": 0,
+        "default_uid": 0,
+        "default_path": "/tmp/payload.sh",
+        "is_attack": True,
+    },
+    {
+        "id": "setuid",
+        "label": "Change user to root — setuid",
+        "event_name": "setuid",
+        "event_id": 105,
+        "threat_type": "Privilege Operation",
+        "description": "Set a new user ID. uid 0 means root.",
+        "default_return": 0,
+        "default_uid": 0,
+        "default_path": "",
+        "is_attack": True,
+    },
+    {
+        "id": "cap_capable",
+        "label": "Request extra capability — cap_capable",
+        "event_name": "cap_capable",
+        "event_id": 4000,
+        "threat_type": "Privilege Operation",
+        "description": "Request a Linux capability such as CAP_SYS_ADMIN.",
+        "default_return": -1,
+        "default_uid": 0,
+        "default_path": "",
+        "is_attack": True,
+    },
+    {
+        "id": "chmod",
+        "label": "Change file permissions — chmod",
+        "event_name": "chmod",
+        "event_id": 90,
+        "threat_type": "File Permission Change",
+        "description": "Change permissions on a file path, for example /tmp/payload.sh.",
+        "default_return": 0,
+        "default_uid": 0,
+        "default_path": "/tmp/payload.sh",
+        "is_attack": True,
+    },
+    {
+        "id": "unlinkat",
+        "label": "Delete file or log — unlinkat",
+        "event_name": "unlinkat",
+        "event_id": 263,
+        "threat_type": "File Deletion",
+        "description": "Delete a file or log, for example /var/log/auth.log.",
+        "default_return": -2,
+        "default_uid": 0,
+        "default_path": "/var/log/auth.log",
+        "is_attack": True,
+    },
+    {
+        "id": "fstat",
+        "label": "Benign local stat — fstat (clean baseline)",
+        "event_name": "fstat",
+        "event_id": 5,
+        "threat_type": "Simulation",
+        "description": "A harmless file metadata call used as a clean baseline.",
+        "default_return": 0,
+        "default_uid": 1000,
+        "default_path": "/tmp/benign.txt",
+        "is_attack": False,
+    },
+]
+
+CUSTOM_ACTION_BY_ID = {a["id"]: a for a in CUSTOM_ACTIONS}
+CUSTOM_PROGRAM_BY_NAME = {p["name"]: p for p in CUSTOM_PROGRAMS}
+CUSTOM_HOSTS = [HOST, HOST2]
+CUSTOM_KNOWN_IPS = [IOX]
+
+
+def list_programs() -> list[dict]:
+    return list(CUSTOM_PROGRAMS)
+
+
+def list_actions() -> list[dict]:
+    return list(CUSTOM_ACTIONS)
+
+
+def custom_options(known_apps: list[str] | None = None, known_hosts: list[str] | None = None, known_ips: list[str] | None = None) -> dict:
+    """Return the predefined custom-simulation menus, enriched with session values."""
+    existing = []
+    for name in known_apps or []:
+        if name and name not in existing:
+            existing.append(name)
+    programs = []
+    for name in existing:
+        base = CUSTOM_PROGRAM_BY_NAME.get(name, {"pid": 2000 + len(programs), "ppid": 1200})
+        programs.append(
+            {
+                "name": name,
+                "label": f"{name} (existing in current session)",
+                "pid": base["pid"],
+                "ppid": base["ppid"],
+                "existing": True,
+            }
+        )
+    for p in CUSTOM_PROGRAMS:
+        if p["name"] not in existing:
+            programs.append({**p, "existing": False})
+    hosts = []
+    for h in CUSTOM_HOSTS + list(known_hosts or []):
+        if h and h not in hosts:
+            hosts.append(h)
+    ips = []
+    for ip in CUSTOM_KNOWN_IPS + list(known_ips or []):
+        if ip and ip not in ips:
+            ips.append(ip)
+    return {
+        "programs": programs,
+        "actions": CUSTOM_ACTIONS,
+        "hosts": hosts,
+        "known_ips": ips,
+        "defaults": {"host": HOST, "source_ip": "10.100.1.26", "target_ip": IOX, "port": 4444},
+    }
+
+
+def build_custom_event(spec: dict, now: float | None = None) -> dict:
+    """Validate a custom step spec and build a standardized audit event."""
+    import ipaddress
+    import time
+
+    if not isinstance(spec, dict):
+        raise ValueError("Custom step must be a JSON object.")
+    action_id = str(spec.get("action") or "connect").strip()
+    action = CUSTOM_ACTION_BY_ID.get(action_id)
+    if action is None:
+        raise ValueError(f"Unknown action: {action_id}")
+    program = str(spec.get("program") or "bash").strip()
+    if not program:
+        raise ValueError("Program is required.")
+    if len(program) > 32 or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for c in program):
+        raise ValueError("Program name has invalid characters.")
+    host = str(spec.get("host") or HOST).strip()
+    if not host or len(host) > 80:
+        raise ValueError("Host is invalid.")
+    source_ip = str(spec.get("source_ip") or "10.100.1.26").strip()
+    try:
+        ipaddress.IPv4Address(source_ip)
+    except ValueError:
+        raise ValueError("Source IP must be a valid IPv4 address.")
+
+    uid_choice = str(spec.get("uid", "auto"))
+    if uid_choice in ("root", "0"):
+        uid = 0
+    elif uid_choice in ("user", "1000"):
+        uid = 1000
+    else:
+        uid = action["default_uid"]
+    ret_val = spec.get("return_value")
+    if ret_val is None or ret_val == "":
+        ret_val = action["default_return"]
+    try:
+        ret_val = int(ret_val)
+    except (TypeError, ValueError):
+        raise ValueError("Return value must be an integer.")
+
+    path = str(spec.get("path") or action["default_path"] or "/tmp/benign.txt").strip()
+    if len(path) > 260:
+        raise ValueError("File path is too long.")
+    args: list[dict] = []
+    target_ip = ""
+    port = 0
+
+    if action_id == "connect":
+        target_ip = str(spec.get("target_ip") or "").strip()
+        try:
+            ipaddress.IPv4Address(target_ip)
+        except ValueError:
+            raise ValueError("Target IP must be a valid IPv4 address.")
+        try:
+            port = int(spec.get("port") or 4444)
+        except (TypeError, ValueError):
+            raise ValueError("Port must be a number between 1 and 65535.")
+        if not 1 <= port <= 65535:
+            raise ValueError("Port must be a number between 1 and 65535.")
+        args = [{"name": "addr", "value": target_ip}, {"name": "port", "value": str(port)}]
+    elif action_id == "openat":
+        args = [{"name": "pathname", "value": path}]
+    elif action_id == "execve":
+        args = [{"name": "pathname", "value": path}]
+        argv = str(spec.get("argv") or "").strip()
+        if argv:
+            args.append({"name": "argv", "value": argv[:260]})
+        elif target_ip:
+            args.append({"name": "argv", "value": f"http://{target_ip}/p"})
+    elif action_id == "setuid":
+        args = [{"name": "uid", "value": str(uid)}]
+    elif action_id == "cap_capable":
+        cap = str(spec.get("cap") or "CAP_SYS_ADMIN").strip()[:40]
+        args = [{"name": "cap", "value": cap}]
+    elif action_id == "chmod":
+        mode = str(spec.get("mode") or "0755").strip()[:12]
+        args = [{"name": "pathname", "value": path}, {"name": "mode", "value": mode}]
+    elif action_id == "unlinkat":
+        args = [{"name": "pathname", "value": path}]
+    elif action_id == "fstat":
+        args = [{"name": "fd", "value": "4"}]
+
+    # choose PIDs: program defaults, shifted if another program exists
+    pdef = CUSTOM_PROGRAM_BY_NAME.get(program, {"pid": 2000 + (abs(hash(program)) % 400), "ppid": 1200})
+    pid = int(spec.get("pid") or pdef["pid"])
+    ppid = int(spec.get("ppid") or pdef["ppid"])
+    is_attack = bool(action["is_attack"])
+    mnt_ns = NS_ATTACK if (is_attack and uid == 0) else NS_DEFAULT
+    ts = float(now if now is not None else time.time())
+
+    return {
+        "timestamp": ts,
+        "source_ip": source_ip,
+        "threat_type": action["threat_type"],
+        "details": {
+            "hostName": host,
+            "processName": program,
+            "processId": pid,
+            "parentProcessId": ppid,
+            "userId": uid,
+            "eventId": int(action["event_id"]),
+            "eventName": action["event_name"],
+            "mountNamespace": mnt_ns,
+            "stackAddresses": [140000, 140001][: (2 if is_attack else 0)],
+            "stackDepth": 2 if is_attack else 0,
+            "argsNum": len(args),
+            "returnValue": ret_val,
+            "args": args,
+        },
+    }

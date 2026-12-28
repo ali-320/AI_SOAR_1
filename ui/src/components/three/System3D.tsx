@@ -1,6 +1,15 @@
 "use client";
 
-import { Grid3x3, Maximize2, Minimize2, RotateCcw, Tags } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FlaskConical,
+  Grid3x3,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Tags,
+} from "lucide-react";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -100,7 +109,13 @@ function HoverInfoBox({
   );
 }
 
-export default function System3D({ view }: { view: SystemView | null }) {
+export default function System3D({
+  view,
+  onOpenCustomSimulation,
+}: {
+  view: SystemView | null;
+  onOpenCustomSimulation?: () => void;
+}) {
   const { resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -241,6 +256,26 @@ export default function System3D({ view }: { view: SystemView | null }) {
           <span className="inline-flex items-center gap-1 rounded-full border border-white/70 bg-white/75 px-2.5 py-1 text-[10px] text-gray-600 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-gray-950/65 dark:text-gray-300">
             {ai.events_analyzed} analyzed · {ai.harmful_events} harmful
           </span>
+          <span
+            title={
+              ai.detector_model_active
+                ? "The trained live detector model loaded and scored the events."
+                : "The trained detector model is not loaded. The system used the heuristic fallback rules."
+            }
+            className={cx(
+              "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold shadow-sm backdrop-blur-md",
+              ai.detector_model_active
+                ? "border-emerald-300/70 bg-emerald-50/90 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/70 dark:text-emerald-300"
+                : "border-amber-300/70 bg-amber-50/90 text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/70 dark:text-amber-300",
+            )}
+          >
+            {ai.detector_model_active ? (
+              <CheckCircle2 className="size-3" />
+            ) : (
+              <AlertTriangle className="size-3" />
+            )}
+            Detector: {ai.detector_model_active ? "live model active" : "heuristic fallback"}
+          </span>
         </div>
       </div>
 
@@ -254,6 +289,24 @@ export default function System3D({ view }: { view: SystemView | null }) {
           >
             <RotateCcw className="size-3.5" />
             Reset view
+          </button>
+        )}
+        {onOpenCustomSimulation && (
+          <button
+            type="button"
+            onClick={() => {
+              if (overlayFs) setOverlayFs(false);
+              if (typeof document !== "undefined" && document.fullscreenElement) {
+                document.exitFullscreen().catch(() => {});
+              }
+              onOpenCustomSimulation();
+            }}
+            title="Open the Custom Simulation Lab under the 3D map"
+            aria-label="Open the Custom Simulation Lab under the 3D map"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/70 bg-white/85 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 shadow-sm backdrop-blur-md transition-colors hover:bg-white dark:border-white/10 dark:bg-gray-950/70 dark:text-indigo-300 dark:hover:bg-gray-900"
+          >
+            <FlaskConical className="size-3.5" />
+            Custom simulation
           </button>
         )}
         <button
